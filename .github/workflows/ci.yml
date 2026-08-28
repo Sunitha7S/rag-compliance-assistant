@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint
+        run: ruff check src eval tests
+
+      - name: Test
+        run: pytest -q
+
+      # Proves the core really is dependency-free: the same suite must pass
+      # with nothing installed but the standard library.
+      - name: Test without optional dependencies
+        run: |
+          python tests/test_retrieval.py
+
+  evaluate:
+    name: Retrieval regression gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -e .
+
+      - name: Run evaluation and enforce the gate
+        run: python -m eval.run_eval --gate
+
+      - name: Retrieval ablation (BM25 vs dense vs hybrid)
+        run: python -m eval.run_eval --ablation
+
+      - name: Upload evaluation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: eval/results.json
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t rag-compliance-assistant:ci .
+
+      - name: Smoke test the container
+        run: |
+          docker run -d --name rag -p 8000:8000 rag-compliance-assistant:ci
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8000/health > /dev/null; then
+              echo "healthy after ${i}s"; break
+            fi
+            sleep 1
+          done
+          curl -sf http://localhost:8000/health
+          curl -sf -X POST http://localhost:8000/query \
+            -H 'content-type: application/json' \
+            -d '{"question":"What is the deadline for notifying a personal data breach?"}'
+          docker rm -f rag

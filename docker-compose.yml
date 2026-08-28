@@ -1,0 +1,29 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Persistent vector store instead of the in-process default.
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_COLLECTION: compliance
+      PREFER_DENSE: "false"
+      LOG_LEVEL: INFO
+      # Optional. Without it the service uses the deterministic extractive
+      # answerer, so the stack is fully functional with no API key.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      qdrant:
+        condition: service_started
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.1
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    restart: unless-stopped
+
+volumes:
+  qdrant_storage:
