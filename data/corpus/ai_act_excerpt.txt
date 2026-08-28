@@ -1,0 +1,39 @@
+Article 6 Classification rules for high-risk AI systems
+
+1. An AI system shall be considered high-risk where the AI system is intended to be used as a safety component of a product, or the AI system is itself a product, covered by the Union harmonisation legislation listed in Annex I, and is required to undergo a third-party conformity assessment.
+
+2. In addition to the high-risk AI systems referred to in paragraph 1, AI systems referred to in Annex III shall be considered high-risk.
+
+3. By derogation, an AI system referred to in Annex III shall not be considered high-risk where it does not pose a significant risk of harm to the health, safety or fundamental rights of natural persons, including by not materially influencing the outcome of decision making. This applies where the AI system is intended to perform a narrow procedural task, or to improve the result of a previously completed human activity, or to detect decision-making patterns without replacing or influencing human assessment.
+
+Article 9 Risk management system
+
+1. A risk management system shall be established, implemented, documented and maintained in relation to high-risk AI systems.
+
+2. The risk management system shall be understood as a continuous iterative process planned and run throughout the entire lifecycle of a high-risk AI system, requiring regular systematic review and updating. It shall comprise the identification and analysis of the known and the reasonably foreseeable risks that the high-risk AI system can pose to health, safety or fundamental rights when used in accordance with its intended purpose.
+
+Article 10 Data and data governance
+
+1. High-risk AI systems which make use of techniques involving the training of AI models with data shall be developed on the basis of training, validation and testing data sets that meet the quality criteria referred to in paragraphs 2 to 5 whenever such data sets are used.
+
+2. Training, validation and testing data sets shall be subject to data governance and management practices appropriate for the intended purpose of the high-risk AI system. Those practices shall concern in particular the relevant design choices, data collection processes and the origin of data, data preparation processing operations such as annotation, labelling, cleaning, updating, enrichment and aggregation, and an assessment of the availability, quantity and suitability of the data sets that are needed.
+
+3. Training, validation and testing data sets shall be relevant, sufficiently representative, and to the best extent possible, free of errors and complete in view of the intended purpose.
+
+Article 13 Transparency and provision of information to deployers
+
+1. High-risk AI systems shall be designed and developed in such a way as to ensure that their operation is sufficiently transparent to enable deployers to interpret a system output and use it appropriately. An appropriate type and degree of transparency shall be ensured with a view to achieving compliance with the relevant obligations of the provider and deployer.
+
+2. High-risk AI systems shall be accompanied by instructions for use in an appropriate digital format or otherwise that include concise, complete, correct and clear information that is relevant, accessible and comprehensible to deployers.
+
+Article 14 Human oversight
+
+1. High-risk AI systems shall be designed and developed in such a way, including with appropriate human-machine interface tools, that they can be effectively overseen by natural persons during the period in which they are in use.
+
+4. For the purpose of implementing human oversight, the natural persons to whom human oversight is assigned shall be enabled to properly understand the relevant capacities and limitations of the high-risk AI system and duly monitor its operation, including in view of detecting and addressing anomalies, dysfunctions and unexpected performance; to remain aware of the possible tendency of automatically relying or over-relying on the output produced by a high-risk AI system, known as automation bias; and to decide, in any particular situation, not to use the high-risk AI system or otherwise disregard, override or reverse the output.
+
+Article 50 Transparency obligations for providers and deployers of certain AI systems
+
+2. Providers of AI systems, including general-purpose AI systems, generating synthetic audio, image, video or text content, shall ensure that the outputs of the AI system are marked in a machine-readable format and detectable as artificially generated or manipulated.
+
+4. Deployers of an AI system that generates or manipulates image, audio or video content constituting a deep fake shall disclose that the content has been artificially generated or manipulated.
