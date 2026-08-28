@@ -1,0 +1,18 @@
+{
+  "abstention_rate": 1.0,
+  "answerer": "extractive",
+  "chunks_indexed": 36,
+  "citation_grounding": 1.0,
+  "embedder": "HashingEmbedder",
+  "hit_rate@5": 0.9444444444444444,
+  "hit_rate@5_de": 0.75,
+  "hit_rate@5_en": 1.0,
+  "mrr": 0.7796296296296297,
+  "n_queries": 18.0,
+  "ndcg@5": 0.8210912259971619,
+  "precision@5": 0.3398148148148148,
+  "recall@5": 0.9444444444444444,
+  "recall@5_ci_high": 1.0,
+  "recall@5_ci_low": 0.8333333333333334,
+  "store": "InMemoryVectorStore"
+}
