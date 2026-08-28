@@ -1,0 +1,32 @@
+# Secrets. Never commit the real file; .env.example documents the shape.
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Evaluation output. results.json is a per-run artefact; baseline.json IS
+# committed, because the regression gate compares against it.
+eval/results.json
+
+# Local corpora and model caches
+data/local/
+*.pt
+*.onnx
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

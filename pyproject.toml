@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rag-compliance-assistant"
+version = "0.1.0"
+description = "Grounded, citable retrieval-augmented QA over EU regulatory texts (GDPR, AI Act)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Sunitha" }]
+keywords = ["rag", "retrieval", "evaluation", "gdpr", "eu-ai-act", "llm"]
+
+# The retrieval core, the metrics and the evaluation harness deliberately
+# require nothing beyond the standard library. Only the HTTP surface needs
+# these, which is what keeps CI fast and the benchmark reproducible anywhere.
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+    "pydantic>=2.6",
+]
+
+[project.optional-dependencies]
+# Real dense embeddings and a persistent vector store.
+dense = ["sentence-transformers>=2.6", "qdrant-client>=1.9"]
+# LLM-backed answering.
+llm = ["anthropic>=0.40"]
+dev = ["pytest>=8.0", "httpx>=0.27", "ruff>=0.5"]
+
+[project.urls]
+Repository = "https://github.com/Sunitha7S/rag-compliance-assistant"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
