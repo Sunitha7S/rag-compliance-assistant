@@ -133,6 +133,63 @@ def bootstrap_ci(
     return (lo, hi)
 
 
+def paired_bootstrap(
+    a_scores: Sequence[float],
+    b_scores: Sequence[float],
+    *,
+    iterations: int = 5000,
+    alpha: float = 0.05,
+    seed: int = 12345,
+) -> dict[str, float]:
+    """Compare two systems on the *same* queries, resampling query indices.
+
+    This is the correct test for "is A better than B" when both were run over one
+    evaluation set. Comparing two independent confidence intervals is not: those
+    intervals include between-query variance that is shared by both systems and
+    therefore cancels. Resampling the *paired differences* removes it, which is
+    why a difference can be significant here even when the two intervals overlap.
+
+    Returns the mean difference, its interval, and the share of resamples where A
+    beat B. The difference is significant at ``alpha`` when the interval excludes
+    zero.
+    """
+    if len(a_scores) != len(b_scores):
+        raise ValueError(f"paired inputs must match: {len(a_scores)} != {len(b_scores)}")
+    n = len(a_scores)
+    if n == 0:
+        return {"mean_diff": 0.0, "ci_low": 0.0, "ci_high": 0.0, "p_a_better": 0.0,
+                "significant": 0.0, "n": 0.0}
+
+    diffs = [a - b for a, b in zip(a_scores, b_scores)]
+    observed = sum(diffs) / n
+
+    state = seed
+    means: list[float] = []
+    wins = 0
+    for _ in range(iterations):
+        total = 0.0
+        for _ in range(n):
+            state = (1103515245 * state + 12345) % (1 << 31)
+            total += diffs[state % n]
+        resampled = total / n
+        means.append(resampled)
+        if resampled > 0:
+            wins += 1
+
+    means.sort()
+    lo = means[int((alpha / 2) * iterations)]
+    hi = means[min(int((1 - alpha / 2) * iterations), iterations - 1)]
+    return {
+        "mean_diff": observed,
+        "ci_low": lo,
+        "ci_high": hi,
+        "p_a_better": wins / iterations,
+        # Significant when the interval sits entirely on one side of zero.
+        "significant": 1.0 if (lo > 0.0 or hi < 0.0) else 0.0,
+        "n": float(n),
+    }
+
+
 def evaluate_retrieval(
     results: Sequence[tuple[Sequence[str], Iterable[str]]], k: int = 5
 ) -> dict[str, float]:

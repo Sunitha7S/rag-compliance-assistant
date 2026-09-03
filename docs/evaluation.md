@@ -34,25 +34,66 @@ The interval is wide — `[0.833, 1.000]` at n=18. That is the honest consequenc
 of a small golden set, and it is reported rather than hidden. Expanding the
 golden set is the single most valuable next step for this harness.
 
-## The embedding-backend caveat
+## How a weak baseline manufactured a false result
 
-The default `HashingEmbedder` is feature hashing over token unigrams and
-bigrams. It captures **lexical overlap, not semantics**. A paraphrased question
-sharing no vocabulary with its answer will not be retrieved by it.
+This is the most instructive thing in the repository, so it is kept rather than
+edited away.
 
-This matters for reading the ablation. "Dense only" scoring 0.889 does not mean
-a semantic model scores 0.889 — it means *this* hashing backend does. Two
-consequences:
+The first version of this project benchmarked only against the built-in
+`HashingEmbedder` — feature hashing over unigrams and bigrams, which captures
+lexical overlap and not semantics. Against that backend the ablation read:
 
-1. The German hit-rate gap (BM25 0.25 vs dense 0.75) is real but is driven by
-   character- and bigram-level overlap, not by cross-lingual semantics. A true
-   multilingual model should widen the gap further.
-2. The hybrid result is a **lower bound**. Swapping in
-   `sentence-transformers` via `PREFER_DENSE=true` should improve dense and
-   hybrid rows and leave BM25 unchanged.
+| Variant | recall@5 | MRR | nDCG@5 | DE hit-rate |
+|---|---|---|---|---|
+| BM25 only | 0.833 | 0.778 | 0.792 | 0.250 |
+| Dense only | 0.889 | 0.733 | 0.773 | 0.750 |
+| **Hybrid (RRF)** | **0.944** | **0.780** | **0.821** | 0.750 |
 
-Quantifying that gap is on the roadmap and is not yet done. Until it is, no
-claim is made about semantic retrieval quality.
+The README concluded that hybrid fusion was doing real work. Running the *same*
+golden set against a genuine multilingual model reversed it:
+
+| Variant | recall@5 | MRR | nDCG@5 | DE hit-rate |
+|---|---|---|---|---|
+| BM25 only | 0.833 | 0.778 | 0.792 | 0.250 |
+| **Dense only** | **1.000** | **0.972** | **0.979** | **1.000** |
+| Hybrid (RRF) | 1.000 | 0.944 | 0.959 | 1.000 |
+
+Two failures of method produced the original claim:
+
+1. **The "dense" arm was not dense.** Both retrievers were measuring lexical
+   overlap, so fusing them combined two views of one signal. The comparison was
+   never between lexical and semantic retrieval at all.
+2. **No significance test.** Hybrid led dense-only by 0.944 vs 0.889 — one query
+   out of 18. Overlapping confidence intervals were reported but not acted on.
+
+The paired bootstrap added in `eval/metrics.py` is the fix for the second. It
+resamples *per-query differences* rather than comparing two independent
+intervals, which removes the between-query variance both systems share:
+
+```
+hybrid vs dense_only : mean diff +0.000, 95% CI [+0.000, +0.000] -> not significant
+hybrid vs bm25_only  : mean diff +0.167, 95% CI [+0.000, +0.333] -> not significant
+```
+
+Note that the second interval touches zero, so even the large-looking +0.167 is
+not a claim this evidence supports.
+
+## The benchmark has saturated
+
+Dense and hybrid both reach recall@5 = 1.000. A metric at its ceiling cannot
+distinguish between systems, so this golden set can no longer be used to justify
+a retrieval change. Enlarging the corpus and writing harder questions —
+paraphrases, cross-references between articles, questions whose answer spans two
+articles — is the prerequisite for any future ranking claim.
+
+## Why hybrid retrieval remains in the code
+
+It is off the recommended path, behind a flag, with the measurement that says
+so. The corpus here is small, clean and semantically homogeneous, which flatters
+a dense model. Lexical matching earns its keep on exact identifiers — article
+numbers, defined terms, rare acronyms — which this golden set barely exercises.
+Deleting the capability because one saturated benchmark did not reward it would
+be as unprincipled as the original claim that it helped.
 
 ## What is not measured
 

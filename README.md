@@ -15,29 +15,61 @@ answer.
 
 ## Measured results
 
-Retrieval quality on a 20-question bilingual golden set (18 answerable,
-2 deliberately unanswerable). Reproduce with `make ablation`.
+A 20-question bilingual golden set (18 answerable, 2 deliberately unanswerable),
+relevance labelled at article level. Reproduce with `make ablation-dense`.
 
-| Variant | recall@5 | MRR | nDCG@5 | **DE hit-rate** | EN hit-rate |
+**With a real multilingual embedding model**
+(`paraphrase-multilingual-MiniLM-L12-v2`, 384-dim):
+
+| Variant | recall@5 | MRR | nDCG@5 | DE hit-rate | EN hit-rate |
 |---|---|---|---|---|---|
 | BM25 only | 0.833 | 0.778 | 0.792 | **0.250** | 1.000 |
-| Dense only | 0.889 | 0.733 | 0.773 | 0.750 | 0.929 |
-| **Hybrid (RRF)** | **0.944** | **0.780** | **0.821** | 0.750 | 1.000 |
+| **Dense only** | **1.000** | **0.972** | **0.979** | **1.000** | 1.000 |
+| Hybrid (RRF) | 1.000 | 0.944 | 0.959 | 1.000 | 1.000 |
 
-`recall@5 = 0.944, 95% CI [0.833, 1.000]` · `citation grounding = 1.000` ·
-`abstention on unanswerable = 1.000`
+`citation grounding = 1.000` · `abstention on unanswerable = 1.000`
 
-**The finding worth reading:** lexical retrieval collapses on German questions
-against an English corpus — BM25 hit-rate falls to **0.25** while dense holds
-**0.75**. Hybrid fusion recovers the German case *without* giving up the
-English precision that BM25 contributes. On a bilingual regulatory corpus, the
-fusion is not decoration; it is doing measurable work, and the ablation is in CI
-so it stays honest.
+### What this actually shows — including where it contradicts the design
 
-> Numbers above come from the built-in hashing embedder, which captures lexical
-> overlap and not semantics. That is stated plainly because *which backend
-> produced a benchmark changes how it should be read* — see
-> [`docs/evaluation.md`](docs/evaluation.md).
+**1. Lexical retrieval fails cross-lingually.** BM25 answers only **25%** of the
+German questions against an English corpus, because a German query and an
+English article share almost no tokens. A multilingual dense model takes that to
+**100%**. This is the result that justifies the whole retrieval layer.
+
+**2. Hybrid fusion does *not* beat dense alone here — it slightly hurts.**
+Dense-only leads hybrid on MRR (0.972 vs 0.944) and nDCG (0.979 vs 0.959).
+Fusing an unhelpful lexical ranking back in pushes correct passages down.
+
+A paired bootstrap over per-query recall confirms there is nothing to claim:
+
+```
+hybrid vs dense_only : mean diff +0.000, 95% CI [+0.000, +0.000] -> not significant
+hybrid vs bm25_only  : mean diff +0.167, 95% CI [+0.000, +0.333] -> not significant
+```
+
+An earlier version of this README claimed hybrid was the winner. That claim came
+from benchmarking against the *hashing* embedder, where BM25 and a lexical
+"dense" retriever were measuring nearly the same signal. Swapping in a real
+model reversed it. The old table is preserved in
+[`docs/evaluation.md`](docs/evaluation.md) as a worked example of how a weak
+baseline can manufacture a positive result.
+
+**3. The benchmark has saturated and can no longer discriminate.** Dense and
+hybrid both hit recall 1.000 — at n=18 there is no headroom left to measure an
+improvement in. Expanding the corpus and the golden set is the top roadmap item,
+and until then no ranking claim between these two is defensible.
+
+> Why hybrid retrieval is still in the codebase: this corpus is small, clean and
+> semantically homogeneous, which is close to the best case for a dense model.
+> Lexical matching earns its place on exact identifiers — article numbers, defined
+> terms, rare acronyms — which this golden set barely tests. It stays behind a
+> flag, off the recommended path, with the measurement that says so.
+
+Numbers from the `hashing` provider are in
+[`eval/results_hashing.json`](eval/results_hashing.json); the dense run is in
+[`eval/results_local_dense.json`](eval/results_local_dense.json). CI gates on the
+hashing provider because it is deterministic and needs no model download — it
+guards pipeline logic, not model quality.
 
 ---
 
@@ -49,8 +81,16 @@ No API key, no model download, no network:
 git clone https://github.com/Sunitha7S/rag-compliance-assistant
 cd rag-compliance-assistant
 pip install -e ".[dev]"
-make eval          # run the benchmark
+make eval          # lexical baseline, runs anywhere
 make run           # serve on http://localhost:8000
+```
+
+With real semantic retrieval (downloads a ~470 MB model once):
+
+```bash
+make install-dense
+EMBEDDING_PROVIDER=local EMBEDDING_STRICT=true make run
+make ablation-dense   # reproduces the table above
 ```
 
 ```bash
@@ -189,17 +229,37 @@ Every setting has a working default; see [`.env.example`](.env.example).
 
 | Variable | Default | Effect |
 |---|---|---|
+| `EMBEDDING_PROVIDER` | `hashing` | `hashing` \| `local` \| `api` |
+| `EMBEDDING_STRICT` | `false` | fail instead of falling back to lexical |
+| `DB_PATH` | `data/chunks.db` | durable chunk storage; **mount as a volume** |
 | `TOP_K` / `CANDIDATE_K` | `5` / `20` | returned vs. fused candidates |
 | `RRF_K` | `60` | rank-damping constant |
-| `PREFER_DENSE` | `false` | use sentence-transformers if installed |
 | `QDRANT_URL` | unset | unset → in-process exact search |
 | `ANTHROPIC_API_KEY` | unset | unset → deterministic extractive answerer |
+| `RATE_LIMIT_ENABLED` | `true` | per-client token bucket |
+| `MAX_REQUEST_BYTES` | `1048576` | oversized bodies get 413 |
+
+Configuration is validated at startup: a bad value exits with a listed reason
+rather than failing on the first request. See
+[`docs/deployment.md`](docs/deployment.md).
+
+## What this does not do
+
+- **No answer-correctness metric.** Grounding verifies citations point at
+  retrieved passages, not that the answer is right. That needs a judge with
+  measured inter-rater agreement.
+- **No reranking.** Candidates are fused, not re-scored by a cross-encoder.
+- **Not legal advice.** Corpus excerpts are abridged and reformatted.
+- **Single-writer storage.** SQLite; multi-replica deployments need Qdrant for
+  vectors and a Postgres document store.
+- **No load testing.** Single-request latency is reported; throughput is not
+  characterised.
 
 ## Roadmap
 
+- [ ] Expand the corpus and golden set until the benchmark stops saturating
 - [ ] Cross-encoder reranking over the fused candidate set
 - [ ] LLM-as-judge faithfulness scoring with inter-rater agreement
-- [ ] Real dense-embedding benchmark to quantify the hashing-backend gap
 - [ ] Ingestion for EUR-Lex PDF/HTML exports
 - [ ] Prometheus metrics and a Grafana panel
 
