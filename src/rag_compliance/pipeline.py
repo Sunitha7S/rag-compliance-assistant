@@ -1,4 +1,4 @@
-"""The pipeline that ties ingestion, retrieval and generation together."""
+"""The pipeline that ties durable storage, retrieval and generation together."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .chunking import chunk_document
 from .config import Settings
+from .docstore import SqliteDocumentStore
 from .embeddings import build_embedder
 from .generation import Answerer, ClaudeAnswerer, ExtractiveAnswerer
 from .models import Answer
@@ -30,13 +31,21 @@ class RagPipeline:
 
     def __init__(self, settings: Settings | None = None, answerer: Answerer | None = None) -> None:
         self.settings = settings or Settings.from_env()
+        self.settings.raise_if_invalid()
 
         self.embedder = build_embedder(
-            prefer_dense=self.settings.prefer_dense, dim=self.settings.embedding_dim
+            self.settings.embedding_provider,
+            model=self.settings.embedding_model,
+            dim=self.settings.embedding_dim,
+            api_key=self.settings.embedding_api_key,
+            api_base_url=self.settings.embedding_api_base_url,
+            device=self.settings.embedding_device,
+            cache=self.settings.embedding_cache,
+            strict=self.settings.embedding_strict,
         )
-        # Report the backend actually chosen; a silent fallback to hashing would
-        # otherwise make a weak benchmark number look like a dense-model result.
-        self.embedder_name = type(self.embedder).__name__
+        self.embedder_info = self.embedder.describe()
+
+        self.docstore = SqliteDocumentStore(self.settings.db_path)
 
         store = (
             QdrantVectorStore(
@@ -52,6 +61,7 @@ class RagPipeline:
         self.retriever = HybridRetriever(
             embedder=self.embedder,
             store=store,
+            docstore=self.docstore,
             config=RetrievalConfig(
                 top_k=self.settings.top_k,
                 candidate_k=self.settings.candidate_k,
@@ -61,11 +71,19 @@ class RagPipeline:
 
         self.answerer = answerer or self._default_answerer()
         logger.info(
-            "pipeline ready embedder=%s store=%s answerer=%s",
-            self.embedder_name,
+            "pipeline ready embedder=%s/%s(dim=%d, semantic=%s) store=%s answerer=%s",
+            self.embedder_info.provider,
+            self.embedder_info.model,
+            self.embedder_info.dim,
+            self.embedder_info.semantic,
             self.store_name,
             self.answerer.name,
         )
+        if self.embedder_info.fallback_reason:
+            logger.warning(
+                "EMBEDDING FALLBACK ACTIVE (%s): retrieval is lexical, not semantic",
+                self.embedder_info.fallback_reason,
+            )
 
     def _default_answerer(self) -> Answerer:
         if self.settings.anthropic_api_key:
@@ -78,7 +96,25 @@ class RagPipeline:
                 logger.warning("anthropic backend unavailable, using extractive answerer")
         return ExtractiveAnswerer()
 
+    def restore(self) -> int:
+        """Rebuild the derived indexes from durable storage.
+
+        This is what makes a restart transparent: everything previously ingested,
+        including documents added over the API, is searchable again without
+        re-supplying it.
+        """
+        started = time.monotonic()
+        count = self.retriever.rebuild()
+        if count:
+            logger.info("restored %d chunks from %s in %.2fs",
+                        count, self.settings.db_path, time.monotonic() - started)
+        return count
+
     def ingest_text(self, doc_id: str, text: str, source_url: str | None = None) -> int:
+        if len(text) > self.settings.max_document_chars:
+            raise ValueError(
+                f"document exceeds {self.settings.max_document_chars} characters"
+            )
         chunks = chunk_document(
             doc_id,
             text,
@@ -86,7 +122,13 @@ class RagPipeline:
             overlap_words=self.settings.chunk_overlap_words,
             source_url=source_url,
         )
+        # Replace rather than append, so re-ingesting an edited document cannot
+        # leave stale chunks from the previous version behind.
+        self.retriever.delete_document(doc_id)
         return self.retriever.index(chunks)
+
+    def delete_document(self, doc_id: str) -> int:
+        return self.retriever.delete_document(doc_id)
 
     def ingest_directory(self, directory: str | Path | None = None) -> IngestResult:
         """Ingest every ``.txt`` and ``.md`` file in ``directory``."""
@@ -113,10 +155,15 @@ class RagPipeline:
         return self.answerer.answer(question, contexts)
 
     def stats(self) -> dict[str, object]:
-        return {
+        stats: dict[str, object] = {
             "chunks_indexed": len(self.retriever),
-            "embedder": self.embedder_name,
-            "embedding_dim": self.embedder.dim,
+            "documents": len(self.docstore.document_ids()),
+            "embedder": self.embedder_info.to_dict(),
             "store": self.store_name,
             "answerer": self.answerer.name,
+            "db_path": self.settings.db_path,
         }
+        cache_stats = getattr(self.embedder, "stats", None)
+        if callable(cache_stats):
+            stats["embedding_cache"] = cache_stats()
+        return stats
