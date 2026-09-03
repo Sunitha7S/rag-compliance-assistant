@@ -5,9 +5,16 @@ FROM python:3.12-slim AS builder
 WORKDIR /build
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 
+# The compose stack sets QDRANT_URL, so the image must carry the Qdrant client.
+# Without the extra the API starts, reads the variable, and dies on
+# ModuleNotFoundError — the base install alone cannot serve the documented
+# deployment. The dense extra is deliberately excluded: it pulls torch and would
+# multiply the image size, so semantic retrieval is opt-in at build time.
+ARG EXTRAS="[qdrant]"
+
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install --upgrade pip build && pip wheel --wheel-dir /wheels .
+RUN pip install --upgrade pip build && pip wheel --wheel-dir /wheels ".${EXTRAS}"
 
 
 FROM python:3.12-slim AS runtime
@@ -22,8 +29,11 @@ ENV PYTHONUNBUFFERED=1 \
     DB_PATH=/app/state/chunks.db \
     PORT=8000
 
+ARG EXTRAS="[qdrant]"
+
 COPY --from=builder /wheels /wheels
-RUN pip install --no-cache-dir --no-index --find-links=/wheels rag-compliance-assistant \
+RUN pip install --no-cache-dir --no-index --find-links=/wheels \
+      "rag-compliance-assistant${EXTRAS}" \
     && rm -rf /wheels
 
 COPY data ./data

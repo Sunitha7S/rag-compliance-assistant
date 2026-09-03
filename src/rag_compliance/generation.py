@@ -106,11 +106,22 @@ class ExtractiveAnswerer:
     name = "extractive"
 
     def __init__(
-        self, max_sentences: int = 3, min_overlap: int = 1, min_sentence_tokens: int = 8
+        self,
+        max_sentences: int = 3,
+        min_overlap: int = 1,
+        min_sentence_tokens: int = 8,
+        min_query_coverage: float = 0.3,
     ) -> None:
         self.max_sentences = max_sentences
         self.min_overlap = min_overlap
         self.min_sentence_tokens = min_sentence_tokens
+        # An absolute overlap count is not enough evidence to answer on: the
+        # question "rules for medical device certification" shares the single
+        # word "rules" with "Classification rules for high-risk AI systems", and
+        # a count-based threshold happily returns it. Requiring a *fraction* of
+        # the question's own terms to be covered scales with question length and
+        # makes a one-word coincidence abstain instead.
+        self.min_query_coverage = min_query_coverage
 
     def answer(self, question: str, contexts: Sequence[ScoredChunk]) -> Answer:
         if not contexts:
@@ -134,6 +145,8 @@ class ExtractiveAnswerer:
                     continue
                 overlap = len(q_terms.intersection(s_terms))
                 if overlap < self.min_overlap:
+                    continue
+                if q_terms and overlap / len(q_terms) < self.min_query_coverage:
                     continue
                 # Length-normalised so a long sentence cannot win merely by
                 # containing more words.

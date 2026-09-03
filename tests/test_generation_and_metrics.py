@@ -103,6 +103,31 @@ def test_extractive_prefers_substance_over_headings():
     assert "72 hours" in answer.text
 
 
+def test_extractive_abstains_on_single_word_coincidence():
+    """Regression found by container smoke testing.
+
+    "rules for medical device certification" shares only the word "rules" with
+    "Classification rules for high-risk AI systems". A count-based threshold
+    answered; requiring a fraction of the question's terms abstains.
+    """
+    ctx = [
+        ScoredChunk(
+            chunk=Chunk(
+                chunk_id="ai::0",
+                doc_id="ai",
+                text="Classification rules for high-risk AI systems apply to providers.",
+                ordinal=0,
+            ),
+            score=1.0,
+        )
+    ]
+    answer = ExtractiveAnswerer().answer(
+        "What are the rules for medical device certification?", ctx
+    )
+    assert answer.abstained
+    assert answer.citations == []
+
+
 def test_extractive_falls_back_to_short_sentences_when_only_option():
     short_ctx = [
         ScoredChunk(

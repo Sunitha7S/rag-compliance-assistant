@@ -127,3 +127,58 @@ jobs:
             || { echo "document did not survive restart"; docker logs rag; exit 1; }
 
           docker rm -f rag
+
+  compose:
+    name: Compose stack (API + Qdrant)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The plain-image job cannot catch this: only the compose stack sets
+      # QDRANT_URL, and a missing qdrant-client made the API crash-loop on
+      # startup while the standalone image stayed perfectly healthy.
+      - name: Start the stack
+        run: docker compose up -d --build
+
+      - name: Wait for readiness
+        run: |
+          for i in $(seq 1 120); do
+            if curl -sf http://localhost:8000/ready > /dev/null; then
+              echo "ready after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "stack never became ready"; docker compose logs; exit 1
+
+      - name: Verify Qdrant is the active store
+        run: |
+          curl -sf http://localhost:8000/health \
+            | grep -q QdrantVectorStore \
+            || { echo "expected QdrantVectorStore"; docker compose logs api; exit 1; }
+
+      - name: Durability across a stack restart
+        run: |
+          curl -sf -X POST http://localhost:8000/ingest \
+            -H 'content-type: application/json' \
+            -d '{"doc_id":"compose_probe","text":"Article 77 Compose persistence. 1. This probe must survive a restart."}'
+          before=$(curl -sf http://localhost:8000/health | python3 -c "import sys,json;print(json.load(sys.stdin)['stats']['chunks_indexed'])")
+
+          docker compose restart api
+          for i in $(seq 1 120); do
+            if curl -sf http://localhost:8000/ready > /dev/null; then break; fi
+            sleep 1
+          done
+
+          after=$(curl -sf http://localhost:8000/health | python3 -c "import sys,json;print(json.load(sys.stdin)['stats']['chunks_indexed'])")
+          test "$before" = "$after" || { echo "chunks $before -> $after"; exit 1; }
+
+          # Vector count must match chunk count exactly: a mismatch means
+          # orphaned vectors, which is the failure mode the document store exists
+          # to prevent.
+          points=$(curl -sf http://localhost:6333/collections/compliance | python3 -c "import sys,json;print(json.load(sys.stdin)['result']['points_count'])")
+          test "$points" = "$after" || { echo "orphaned vectors: $points points vs $after chunks"; exit 1; }
+          echo "chunks=$after points=$points"
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
