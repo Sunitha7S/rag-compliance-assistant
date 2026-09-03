@@ -1,4 +1,4 @@
-.PHONY: help install test test-nodeps eval ablation gate lint run docker docker-up clean
+.PHONY: help install install-dense test test-nodeps eval ablation ablation-dense gate lint run docker docker-up clean
 
 help:
 	@echo "install      Install the package with dev extras"
@@ -15,21 +15,28 @@ help:
 install:
 	pip install -e ".[dev]"
 
+install-dense:
+	pip install -e ".[dev,dense]"
+
 test:
 	pytest -q
 
 test-nodeps:
 	python tests/test_retrieval.py
-	python tests/test_generation_and_metrics.py
 
 eval:
-	python -m eval.run_eval
+	python -m eval.run_eval --provider hashing
 
 ablation:
-	python -m eval.run_eval --ablation
+	python -m eval.run_eval --ablation --provider hashing
+
+# The published numbers. Requires the `dense` extra; fails rather than falling
+# back, so a lexical score can never be reported as a dense one.
+ablation-dense:
+	python -m eval.run_eval --ablation --provider local
 
 gate:
-	python -m eval.run_eval --gate
+	python -m eval.run_eval --gate --provider hashing
 
 lint:
 	ruff check src eval tests

@@ -19,6 +19,7 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     CORPUS_DIR=/app/data/corpus \
+    DB_PATH=/app/state/chunks.db \
     PORT=8000
 
 COPY --from=builder /wheels /wheels
@@ -27,6 +28,11 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels rag-compliance-as
 
 COPY data ./data
 COPY eval ./eval
+
+# Durable state lives on its own volume, separate from the read-only corpus, so
+# documents added over /ingest survive a container replacement.
+RUN mkdir -p /app/state && chown -R appuser:appuser /app/state
+VOLUME ["/app/state"]
 
 USER appuser
 EXPOSE 8000

@@ -4,14 +4,20 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # Persistent vector store instead of the in-process default.
       QDRANT_URL: http://qdrant:6333
       QDRANT_COLLECTION: compliance
-      PREFER_DENSE: "false"
+      DB_PATH: /app/state/chunks.db
+      # "hashing" keeps the stack startable with no model download. Switch to
+      # "local" for real semantic retrieval; the image must then ship the model
+      # or have network access on first boot.
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-hashing}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
       LOG_LEVEL: INFO
       # Optional. Without it the service uses the deterministic extractive
       # answerer, so the stack is fully functional with no API key.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - api_state:/app/state
     depends_on:
       qdrant:
         condition: service_started
@@ -27,3 +33,4 @@ services:
 
 volumes:
   qdrant_storage:
+  api_state:

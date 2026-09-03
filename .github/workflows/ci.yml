@@ -37,11 +37,12 @@ jobs:
       - name: Test
         run: pytest -q
 
-      # Proves the core really is dependency-free: the same suite must pass
-      # with nothing installed but the standard library.
+      # Proves the retrieval core really is dependency-free: it must pass with
+      # nothing installed beyond the standard library.
       - name: Test without optional dependencies
         run: |
-          python tests/test_retrieval.py
+          pip uninstall -y fastapi httpx pytest
+          PYTHONPATH=src python tests/test_retrieval.py
 
   evaluate:
     name: Retrieval regression gate
@@ -57,11 +58,15 @@ jobs:
       - name: Install
         run: pip install -e .
 
+      # The gate runs on the hashing provider: deterministic, no model download,
+      # no network. It guards pipeline logic, not model quality. The published
+      # dense numbers are produced by `make ablation-dense` and committed as
+      # eval/results_local_dense.json.
       - name: Run evaluation and enforce the gate
-        run: python -m eval.run_eval --gate
+        run: python -m eval.run_eval --gate --provider hashing
 
-      - name: Retrieval ablation (BM25 vs dense vs hybrid)
-        run: python -m eval.run_eval --ablation
+      - name: Retrieval ablation with paired significance test
+        run: python -m eval.run_eval --ablation --provider hashing
 
       - name: Upload evaluation results
         if: always()
@@ -81,15 +86,44 @@ jobs:
 
       - name: Smoke test the container
         run: |
-          docker run -d --name rag -p 8000:8000 rag-compliance-assistant:ci
-          for i in $(seq 1 30); do
-            if curl -sf http://localhost:8000/health > /dev/null; then
-              echo "healthy after ${i}s"; break
+          docker volume create rag_state
+          docker run -d --name rag -p 8000:8000 -v rag_state:/app/state \
+            rag-compliance-assistant:ci
+
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8000/ready > /dev/null; then
+              echo "ready after ${i}s"; break
             fi
             sleep 1
           done
+
           curl -sf http://localhost:8000/health
+          curl -sf http://localhost:8000/ready
           curl -sf -X POST http://localhost:8000/query \
             -H 'content-type: application/json' \
             -d '{"question":"What is the deadline for notifying a personal data breach?"}'
+
+          # Oversized bodies must be refused rather than buffered.
+          python -c "print('{\"doc_id\":\"big\",\"text\":\"' + 'x'*2000000 + '\"}')" > /tmp/big.json
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8000/ingest \
+            -H 'content-type: application/json' --data-binary @/tmp/big.json)
+          test "$code" = "413" || { echo "expected 413, got $code"; exit 1; }
+
+          # Durability: ingest, restart the container, and the document must
+          # still be there. This is the regression guard for the restart bug.
+          curl -sf -X POST http://localhost:8000/ingest \
+            -H 'content-type: application/json' \
+            -d '{"doc_id":"restart_probe","text":"Article 99 The probe document persists across restarts."}'
+          docker restart rag
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8000/ready > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -sf http://localhost:8000/health | grep -q restart_probe \
+            || curl -sf -X POST http://localhost:8000/query \
+                 -H 'content-type: application/json' \
+                 -d '{"question":"Does the probe document persist across restarts?"}' \
+               | grep -q restart_probe \
+            || { echo "document did not survive restart"; docker logs rag; exit 1; }
+
           docker rm -f rag
