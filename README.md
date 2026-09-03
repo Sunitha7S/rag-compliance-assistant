@@ -14,16 +14,18 @@ Every answer cites the article it came from — or the system refuses to answer.
 
 ```bash
 curl -X POST $HOST/query -H 'content-type: application/json' \
-  -d '{"question":"Was sind die Meldefristen bei einer Datenpanne?"}'
+  -d '{"question":"What is the deadline for notifying a personal data breach?"}'
 ```
 ```json
-{ "answer": "... not later than 72 hours after having become aware of it. [1]",
+{ "answer": "In the case of a personal data breach, the controller shall ... not later
+             than 72 hours after having become aware of it ... [1]",
   "abstained": false,
   "citations": [{ "label": "gdpr_excerpt Art. 33(1)", "chunk_id": "gdpr_excerpt::0" }],
   "latency_ms": 4.1, "request_id": "a3f9c1d20b74" }
 ```
 
-A German question, an English corpus, a citation to the exact article.
+Ask it something the corpus does not cover and it returns
+`"abstained": true` with no citations, rather than a plausible guess.
 
 ---
 
@@ -66,6 +68,21 @@ hybrid vs bm25_only  : mean diff +0.167, 95% CI [+0.000, +0.333] -> not signific
 no longer discriminate between them. Both tables and the full post-mortem are in
 [`docs/evaluation.md`](docs/evaluation.md), kept as a worked example of how a
 weak baseline manufactures a positive result.
+
+### Cross-lingual retrieval works; cross-lingual *answering* needs the LLM
+
+A German question against the English corpus retrieves the correct article
+(DE hit-rate 1.000 with dense embeddings) — and then the default
+`ExtractiveAnswerer` **abstains**, because it selects supporting sentences by
+lexical overlap and a German question shares no tokens with English source text.
+
+Retrieval succeeds, generation correctly refuses. Setting `ANTHROPIC_API_KEY`
+switches to the LLM answerer, which reads the English context and answers in the
+language of the question.
+
+The measured `hit_rate@5_de` covers **retrieval only** and does not capture this,
+which is a real gap in the harness: end-to-end answerability per language is not
+yet measured. That is on the roadmap and is not claimed as working.
 
 ---
 
@@ -162,6 +179,9 @@ Deployment guide: [`docs/deployment.md`](docs/deployment.md) · Fly.io config: [
 - **No answer-correctness metric.** Grounding proves citations point at retrieved
   passages, not that the answer is right — that needs a judge with measured
   inter-rater agreement.
+- **No end-to-end answerability metric per language.** Retrieval is measured by
+  language; whether the *answer* is produced is not. The extractive baseline
+  abstains on cross-lingual questions (see above).
 - **No reranking.** Candidates are fused, not re-scored by a cross-encoder.
 - **Small corpus.** Ten articles. The benchmark saturates; expanding it is the
   top roadmap item.

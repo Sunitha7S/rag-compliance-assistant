@@ -105,9 +105,12 @@ class ExtractiveAnswerer:
 
     name = "extractive"
 
-    def __init__(self, max_sentences: int = 3, min_overlap: int = 1) -> None:
+    def __init__(
+        self, max_sentences: int = 3, min_overlap: int = 1, min_sentence_tokens: int = 8
+    ) -> None:
         self.max_sentences = max_sentences
         self.min_overlap = min_overlap
+        self.min_sentence_tokens = min_sentence_tokens
 
     def answer(self, question: str, contexts: Sequence[ScoredChunk]) -> Answer:
         if not contexts:
@@ -122,14 +125,29 @@ class ExtractiveAnswerer:
 
         q_terms = set(tokenize(question))
         scored: list[tuple[float, int, str]] = []
+        short: list[tuple[float, int, str]] = []
+
         for index, ctx in enumerate(contexts, start=1):
             for sentence in _split_sentences(ctx.chunk.text):
                 s_terms = tokenize(sentence)
                 if not s_terms:
                     continue
                 overlap = len(q_terms.intersection(s_terms))
-                if overlap >= self.min_overlap:
-                    scored.append((overlap / (len(s_terms) ** 0.5), index, sentence))
+                if overlap < self.min_overlap:
+                    continue
+                # Length-normalised so a long sentence cannot win merely by
+                # containing more words.
+                entry = (overlap / (len(s_terms) ** 0.5), index, sentence)
+                # Article headings ("Notification of a personal data breach to
+                # the supervisory authority") are short and dense in query terms,
+                # so this normalisation ranks them above the paragraph that
+                # actually answers the question. A heading is never an answer:
+                # hold anything below the length threshold in reserve and use it
+                # only when no substantive sentence qualifies.
+                (short if len(s_terms) < self.min_sentence_tokens else scored).append(entry)
+
+        if not scored:
+            scored = short
 
         if not scored:
             return Answer(
