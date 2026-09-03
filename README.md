@@ -5,11 +5,14 @@ Every answer cites the article it came from — or the system refuses to answer.
 
 [![CI](https://github.com/Sunitha7S/rag-compliance-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/Sunitha7S/rag-compliance-assistant/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
-![Tests](https://img.shields.io/badge/tests-77%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-80%20passing-brightgreen)
 ![Ruff](https://img.shields.io/badge/lint-ruff%20clean-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-<!-- Replace with the demo GIF once recorded — see docs/demo-assets.md
+<!-- After deploying, replace this line with the live URL:
+     **[Live demo](https://rag-compliance-assistant.onrender.com/docs)** ·
+     first request after idle waits a few seconds (free tier cold start)
+     And add the demo GIF — see docs/demo-assets.md
      ![demo](docs/images/demo.gif) -->
 
 ```bash
@@ -215,11 +218,20 @@ Full list in [`.env.example`](.env.example).
 ## Layout
 
 ```
-src/rag_compliance/   chunking · bm25 · embeddings · store · docstore
-                      retrieval · generation · pipeline · api · security
-eval/                 golden_set · metrics · run_eval · plot_results · baseline.json
-tests/                77 tests, runnable with or without pytest
-docs/                 architecture · evaluation · deployment · demo-assets
+src/rag_compliance/
+  chunking.py     article/paragraph-aware segmentation
+  bm25.py         Okapi BM25, implemented directly
+  embeddings.py   local · api · hashing providers, with caching
+  docstore.py     SQLite — the source of truth
+  store.py        vector index: in-memory exact, or Qdrant
+  retrieval.py    hybrid retrieval and RRF fusion
+  generation.py   extractive + Claude answerers, citation enforcement
+  pipeline.py     ingestion → retrieval → answering
+  api.py          FastAPI surface        security.py  limits
+  serve.py        ASGI entry point       config.py    settings + validation
+eval/             golden_set · metrics · run_eval · plot_results · baseline.json
+tests/            80 tests, runnable with or without pytest
+docs/             architecture · evaluation · deployment · demo-assets
 ```
 
 MIT licensed. Corpus excerpts from GDPR (2016/679) and the AI Act (2024/1689).
