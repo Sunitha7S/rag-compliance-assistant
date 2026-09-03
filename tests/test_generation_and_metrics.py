@@ -26,7 +26,7 @@ from rag_compliance.generation import (  # noqa: E402
     build_context_block,
     parse_citation_indices,
 )
-from rag_compliance.models import ScoredChunk  # noqa: E402
+from rag_compliance.models import Chunk, ScoredChunk  # noqa: E402
 from rag_compliance.pipeline import RagPipeline  # noqa: E402
 
 TEXT = """\
@@ -87,6 +87,33 @@ def test_extractive_abstains_without_context():
 def test_extractive_abstains_when_nothing_overlaps():
     answer = ExtractiveAnswerer(min_overlap=2).answer("zzzz qqqq", _contexts())
     assert answer.abstained
+
+
+def test_extractive_prefers_substance_over_headings():
+    """Regression: short headings used to outrank the answering paragraph.
+
+    'Notification of a personal data breach...' is an article heading — short and
+    dense in query terms, so length normalisation ranked it first. The answer
+    must come from the paragraph that actually states the deadline.
+    """
+    answer = ExtractiveAnswerer().answer(
+        "What is the deadline for notifying a personal data breach?", _contexts()
+    )
+    assert not answer.abstained
+    assert "72 hours" in answer.text
+
+
+def test_extractive_falls_back_to_short_sentences_when_only_option():
+    short_ctx = [
+        ScoredChunk(
+            chunk=Chunk(chunk_id="d::0", doc_id="d", text="Breach notice rules.", ordinal=0),
+            score=1.0,
+        )
+    ]
+    answer = ExtractiveAnswerer(min_sentence_tokens=50).answer("breach notice", short_ctx)
+    # Nothing clears the threshold, so the reserve is used rather than abstaining.
+    assert not answer.abstained
+    assert "Breach notice rules." in answer.text
 
 
 def test_extractive_is_deterministic():
