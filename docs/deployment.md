@@ -41,6 +41,20 @@ docker build -t rag-compliance-assistant .
 docker run -p 8000:8000 -v rag_state:/app/state rag-compliance-assistant
 ```
 
+### Image variants
+
+The `EXTRAS` build arg controls which optional dependencies ship in the image.
+
+| Build | Size | Use for |
+|---|---|---|
+| `--build-arg EXTRAS=""` | 68 MB | in-process vector store (Fly.io config) |
+| default, `[qdrant]` | 124 MB | the compose stack, or any `QDRANT_URL` deployment |
+| `[qdrant,dense]` | ~2 GB | semantic retrieval in-container; pulls torch |
+
+**Setting `QDRANT_URL` on an image built without the extra crashes at startup**
+with `ModuleNotFoundError: No module named 'qdrant_client'` — the compose CI job
+exists to catch exactly that.
+
 Full stack with Qdrant:
 
 ```bash

@@ -18,6 +18,13 @@ primary_region = "fra"                          # Frankfurt: German audience, EU
 [build]
   dockerfile = "Dockerfile"
 
+  [build.args]
+    # This deployment uses the in-process vector store, not Qdrant, so the
+    # Qdrant client is left out: it pulls grpcio and grows the image from
+    # 68 MB to 124 MB (docker image inspect) for something this config never
+    # imports. Set EXTRAS="[qdrant]" when pointing QDRANT_URL at a real cluster.
+    EXTRAS = ""
+
 [env]
   # The image ships no model weights, so the default provider stays lexical.
   # Set to "local" only on an image built with the weights baked in (see
