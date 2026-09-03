@@ -1,0 +1,69 @@
+# Render blueprint — free tier, no payment method required.
+#
+# Deploy: push this repo to GitHub, then Render Dashboard -> New -> Blueprint,
+# point it at the repository and apply. Everything below is read from here, so
+# the deployment is reproducible rather than a set of dashboard clicks nobody
+# else can replay.
+#
+# Free-tier constraints this file is written around:
+#   * no persistent disk  -> DB_PATH is container-local and resets on restart.
+#     The corpus is baked into the image and re-ingested at boot, so the service
+#     always comes back fully functional; only documents added through /ingest
+#     during a session are lost. See "Persistence" in docs/deployment.md.
+#   * services spin down when idle -> the first request after a sleep pays a
+#     cold start. Health checks hit /ready, which is only 200 once the index is
+#     populated, so traffic is never routed to a half-started instance.
+#   * 512 MB RAM -> EMBEDDING_PROVIDER stays "hashing". The local
+#     sentence-transformers model needs roughly 700 MB and would be OOM-killed.
+
+services:
+  - type: web
+    name: rag-compliance-assistant
+    runtime: docker
+    plan: free
+    region: frankfurt          # EU data residency; closest region to the audience
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    branch: main
+    autoDeploy: true
+
+    # Render routes traffic only after this returns 2xx. /ready rather than
+    # /health: an instance whose index is empty is alive but would abstain on
+    # every question.
+    healthCheckPath: /ready
+
+    envVars:
+      # Retrieval is lexical on this plan. Stated explicitly rather than left to
+      # a default, so the deployed configuration is never in doubt.
+      - key: EMBEDDING_PROVIDER
+        value: hashing
+      - key: EMBEDDING_STRICT
+        value: "true"
+
+      # Container-local. Not a volume on the free plan — see the note above.
+      - key: DB_PATH
+        value: /app/state/chunks.db
+      - key: CORPUS_DIR
+        value: /app/data/corpus
+      - key: REINGEST_ON_STARTUP
+        value: "true"
+
+      # A public demo in front of an optional metered API. Tighter than the
+      # library defaults on purpose.
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: RATE_LIMIT_REQUESTS
+        value: "30"
+      - key: RATE_LIMIT_BURST
+        value: "10"
+      - key: MAX_REQUEST_BYTES
+        value: "1048576"
+
+      - key: LOG_LEVEL
+        value: INFO
+
+      # Set in the Render dashboard to enable LLM answering, which is what makes
+      # cross-lingual questions answerable rather than merely retrievable.
+      # sync:false keeps the value out of this file and out of git.
+      - key: ANTHROPIC_API_KEY
+        sync: false

@@ -45,11 +45,18 @@ RUN mkdir -p /app/state && chown -R appuser:appuser /app/state
 VOLUME ["/app/state"]
 
 USER appuser
+
+# Documentation only; the port actually bound comes from $PORT at runtime.
 EXPOSE 8000
 
-# The corpus is ingested at startup by the factory, so the container is ready to
-# answer as soon as it reports healthy.
+# Reads $PORT for the same reason the CMD does — a healthcheck pinned to 8000
+# reports unhealthy forever on any platform that assigns a different port.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
-    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health', timeout=2).status==200 else 1)"
+    CMD python -c "import os,urllib.request,sys; sys.exit(0 if urllib.request.urlopen(f\"http://localhost:{os.environ.get('PORT','8000')}/health\", timeout=2).status==200 else 1)"
 
-CMD ["python", "-m", "uvicorn", "rag_compliance.serve:app", "--host", "0.0.0.0", "--port", "8000"]
+# Shell form so $PORT is expanded at runtime: Render, Railway, Koyeb and Cloud
+# Run all assign a port through the environment, and a hardcoded --port makes the
+# container bind the wrong one and fail every health check. `exec` keeps uvicorn
+# as PID 1 so it still receives SIGTERM and shuts down cleanly instead of being
+# killed after the grace period.
+CMD ["sh", "-c", "exec python -m uvicorn rag_compliance.serve:app --host 0.0.0.0 --port ${PORT:-8000}"]

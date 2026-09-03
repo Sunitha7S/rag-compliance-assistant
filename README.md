@@ -172,7 +172,17 @@ must never be published under a dense label.
 | Container | multi-stage, non-root uid 10001, healthcheck, `/app/state` volume |
 | CI | 3 jobs — tests on 3.11/3.12, retrieval regression gate, Docker build + 413 + restart-durability probe |
 
-Deployment guide: [`docs/deployment.md`](docs/deployment.md) · Fly.io config: [`fly.toml`](fly.toml)
+Deployment: [`render.yaml`](render.yaml) blueprint (free tier, Frankfurt) ·
+[`fly.toml`](fly.toml) · guide in [`docs/deployment.md`](docs/deployment.md)
+
+**Deployed on Render's free plan, which has no persistent disk.** The corpus is
+baked into the image and re-ingested at startup, so the demo is always fully
+functional; documents added through `/ingest` live only for that container's
+lifetime. Pointing `DB_PATH` at a mounted volume makes them durable with no code
+change — which is what the compose stack runs and what the CI restart probe
+verifies. Free instances also sleep when idle, so the first request may wait a
+few seconds, and the 512 MB limit means the live demo runs the **lexical**
+embedder; the benchmark above is a local run with the real model.
 
 ## What this does not do
 

@@ -78,6 +78,65 @@ RUN python -c "from sentence_transformers import SentenceTransformer; \
 first-request download: it makes the first user's latency a model download, and
 it fails in an air-gapped deployment.
 
+## Render (the deployed demo)
+
+[`render.yaml`](../render.yaml) is a blueprint, so the deployment is reproducible
+from the repository rather than from dashboard clicks.
+
+1. Push the repository to GitHub.
+2. Render Dashboard → **New** → **Blueprint** → select the repository → **Apply**.
+3. Optional: add `ANTHROPIC_API_KEY` under the service's Environment tab. It is
+   declared `sync: false` so the value never enters git.
+
+No payment method is required for the free plan.
+
+### Port binding
+
+Render assigns a port through `$PORT`. The container reads it:
+
+```dockerfile
+CMD ["sh", "-c", "exec python -m uvicorn rag_compliance.serve:app --host 0.0.0.0 --port ${PORT:-8000}"]
+```
+
+A hardcoded `--port 8000` binds the wrong port and every health check fails —
+the single most common reason a working image will not deploy on Render, Railway,
+Koyeb or Cloud Run. `exec` keeps uvicorn as PID 1 so it receives `SIGTERM` and
+shuts down in about two seconds instead of being force-killed at the end of the
+grace period.
+
+### Persistence on the free plan
+
+**The free plan has no persistent disk, so `DB_PATH` is container-local and is
+lost whenever the service restarts or wakes from sleep.**
+
+What this does and does not affect:
+
+| | Behaviour on free Render |
+|---|---|
+| The GDPR / AI Act corpus | **Unaffected.** Baked into the image and re-ingested at startup, so the service always returns fully functional. |
+| Documents added via `POST /ingest` | **Lost on restart.** They live only for the current container's lifetime. |
+| Answers, citations, evaluation | Unaffected. |
+
+This is a plan limitation, not a design flaw: the document store is the source of
+truth and the code path is identical either way. Attaching a disk and pointing
+`DB_PATH` at it — on Render's paid plan, or any host with a volume — makes
+`/ingest` durable with no code change, which is exactly what the compose stack
+demonstrates and what the CI restart probe verifies.
+
+### Cold starts
+
+Free services spin down when idle, so the first request after a period of
+inactivity waits for a cold start (a few seconds). `healthCheckPath` is `/ready`
+rather than `/health`, so Render only routes traffic once the index is populated.
+
+### Memory
+
+The free instance has 512 MB. `EMBEDDING_PROVIDER` is pinned to `hashing`
+because the local sentence-transformers model needs roughly 700 MB and would be
+OOM-killed. Retrieval on the live demo is therefore **lexical, not semantic** —
+the published benchmark numbers come from a local run with the real model, and
+the README says so.
+
 ## Platform notes
 
 **Fly.io / Render / Railway** — needs a persistent volume mounted at
