@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Sequence
 
 from .bm25 import BM25Index
+from .docstore import DocumentStore, SqliteDocumentStore
 from .embeddings import Embedder
 from .models import Chunk, ScoredChunk
 from .store import InMemoryVectorStore, VectorStore
@@ -66,37 +67,82 @@ def reciprocal_rank_fusion(
 
 
 class HybridRetriever:
-    """Indexes chunks into both a BM25 index and a vector store, then fuses."""
+    """Fuses a BM25 index and a vector store over one durable document store.
+
+    Both indexes are *derived*: the document store owns the chunks, and
+    :meth:`rebuild` reconstructs the indexes from it. That is what makes restart
+    behaviour consistent — there is one source of truth rather than three
+    structures that must be kept in sync by hand.
+    """
 
     def __init__(
         self,
         embedder: Embedder,
         store: VectorStore | None = None,
         config: RetrievalConfig | None = None,
+        docstore: DocumentStore | None = None,
     ) -> None:
         self.embedder = embedder
         self.store: VectorStore = store if store is not None else InMemoryVectorStore()
+        self.docstore: DocumentStore = (
+            docstore if docstore is not None else SqliteDocumentStore(":memory:")
+        )
         self.config = config or RetrievalConfig()
         self.bm25 = BM25Index()
-        self._chunks: dict[str, Chunk] = {}
 
     def __len__(self) -> int:
-        return len(self._chunks)
+        return len(self.docstore)
 
     def index(self, chunks: Sequence[Chunk]) -> int:
-        """Add chunks to both retrieval paths. Returns the number indexed."""
+        """Persist chunks, then add them to both retrieval paths."""
         if not chunks:
             return 0
+        self.docstore.put(chunks)
+        self._index_only(chunks)
+        return len(chunks)
+
+    def _index_only(self, chunks: Sequence[Chunk]) -> None:
+        """Update the derived indexes without touching durable storage."""
         vectors = self.embedder.embed([c.text for c in chunks])
         self.store.upsert(chunks, vectors)
         for chunk in chunks:
             self.bm25.add(chunk.chunk_id, chunk.text)
-            self._chunks[chunk.chunk_id] = chunk
+
+    def rebuild(self) -> int:
+        """Rebuild BM25 and the vector store from the document store.
+
+        Called at startup so a restart restores exactly the state that was
+        persisted, including anything added over ``/ingest``. The vector store is
+        cleared first, which is also what evicts vectors whose chunks were
+        deleted while the process was down.
+        """
+        self.bm25 = BM25Index()
+        self.store.clear()
+        chunks = list(self.docstore.iter_chunks())
+        if chunks:
+            self._index_only(chunks)
         return len(chunks)
+
+    def delete_document(self, doc_id: str) -> int:
+        """Remove a document from storage and from both indexes."""
+        chunk_ids = (
+            self.docstore.chunk_ids_for(doc_id)
+            if hasattr(self.docstore, "chunk_ids_for")
+            else []
+        )
+        removed = self.docstore.delete_document(doc_id)
+        if removed:
+            self.store.delete(chunk_ids)
+            # BM25 has no delete; rebuilding it is correct and cheap at this
+            # scale. Leaving stale postings would silently retrieve dead ids.
+            self.bm25 = BM25Index()
+            for chunk in self.docstore.iter_chunks():
+                self.bm25.add(chunk.chunk_id, chunk.text)
+        return removed
 
     def retrieve(self, query: str, top_k: int | None = None) -> list[ScoredChunk]:
         """Return the fused top-k chunks for ``query``."""
-        if not query.strip() or not self._chunks:
+        if not query.strip() or len(self.docstore) == 0:
             return []
 
         cfg = self.config
@@ -121,7 +167,9 @@ class HybridRetriever:
 
         results: list[ScoredChunk] = []
         for chunk_id, score in sorted(fused.items(), key=lambda p: (-p[1], p[0])):
-            chunk = self._chunks.get(chunk_id)
+            # Resolved against durable storage, so a vector whose chunk has been
+            # deleted is skipped rather than surfacing as an empty citation.
+            chunk = self.docstore.get(chunk_id)
             if chunk is None:
                 continue
             parts = dict(components.get(chunk_id, {}))
