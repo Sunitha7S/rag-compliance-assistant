@@ -1,0 +1,62 @@
+# Fly.io deployment.
+#
+# Chosen over Render/Railway for three reasons that matter to this project:
+#   1. a real persistent volume on the free-ish tier, which /ingest durability
+#      requires — Render's free web services have ephemeral disk only;
+#   2. scale-to-zero with fast wake, so an idle demo costs almost nothing;
+#   3. a stable *.fly.dev URL that can go straight in the README.
+#
+# Deploy:
+#   fly launch --no-deploy --copy-config
+#   fly volumes create rag_state --size 1 --region fra
+#   fly secrets set ANTHROPIC_API_KEY=...      # optional
+#   fly deploy
+
+app = "rag-compliance-assistant"
+primary_region = "fra"                          # Frankfurt: German audience, EU data residency
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  # The image ships no model weights, so the default provider stays lexical.
+  # Set to "local" only on an image built with the weights baked in (see
+  # docs/deployment.md), otherwise the first request pays a 470 MB download.
+  EMBEDDING_PROVIDER = "hashing"
+  EMBEDDING_STRICT = "true"
+  DB_PATH = "/app/state/chunks.db"
+  CORPUS_DIR = "/app/data/corpus"
+  REINGEST_ON_STARTUP = "true"
+  RATE_LIMIT_ENABLED = "true"
+  RATE_LIMIT_REQUESTS = "30"
+  RATE_LIMIT_BURST = "10"
+  MAX_REQUEST_BYTES = "1048576"
+  LOG_LEVEL = "INFO"
+
+[[mounts]]
+  source = "rag_state"
+  destination = "/app/state"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  # Zero idle machines: a demo nobody is using should cost nothing. Wake is
+  # ~1s from suspend, which is acceptable for a portfolio link.
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    # /ready, not /health: an instance whose index is empty is alive but would
+    # abstain on every question, so it must not receive traffic.
+    path = "/ready"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+    method = "GET"
+
+[[vm]]
+  # 512 MB is enough for the hashing provider. A local sentence-transformers
+  # model needs 1024 MB; raise this before switching EMBEDDING_PROVIDER.
+  size = "shared-cpu-1x"
+  memory = "512mb"

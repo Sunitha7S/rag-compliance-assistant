@@ -1,4 +1,4 @@
-.PHONY: help install install-dense test test-nodeps eval ablation ablation-dense gate lint run docker docker-up clean
+.PHONY: help install install-dense test test-nodeps eval ablation ablation-dense gate plot lint run docker docker-up clean
 
 help:
 	@echo "install      Install the package with dev extras"
@@ -37,6 +37,10 @@ ablation-dense:
 
 gate:
 	python -m eval.run_eval --gate --provider hashing
+
+# Regenerate the committed benchmark chart from the dense results.
+plot:
+	python -m eval.plot_results eval/results_local_dense.json docs/images/retrieval-benchmark.svg
 
 lint:
 	ruff check src eval tests

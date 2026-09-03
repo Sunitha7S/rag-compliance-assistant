@@ -1,25 +1,39 @@
 # RAG Compliance Assistant
 
-**Grounded, citable question answering over EU regulatory texts (GDPR, EU AI Act) — in English and German.**
-
-Every answer is traceable to the article it came from, the retriever is measured
-rather than assumed, and the system abstains when the corpus does not support an
-answer.
+**Grounded question answering over EU regulatory text (GDPR, AI Act), in English and German.**
+Every answer cites the article it came from — or the system refuses to answer.
 
 [![CI](https://github.com/Sunitha7S/rag-compliance-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/Sunitha7S/rag-compliance-assistant/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
-![Tests](https://img.shields.io/badge/tests-47%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-77%20passing-brightgreen)
+![Ruff](https://img.shields.io/badge/lint-ruff%20clean-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
+
+<!-- Replace with the demo GIF once recorded — see docs/demo-assets.md
+     ![demo](docs/images/demo.gif) -->
+
+```bash
+curl -X POST $HOST/query -H 'content-type: application/json' \
+  -d '{"question":"Was sind die Meldefristen bei einer Datenpanne?"}'
+```
+```json
+{ "answer": "... not later than 72 hours after having become aware of it. [1]",
+  "abstained": false,
+  "citations": [{ "label": "gdpr_excerpt Art. 33(1)", "chunk_id": "gdpr_excerpt::0" }],
+  "latency_ms": 4.1, "request_id": "a3f9c1d20b74" }
+```
+
+A German question, an English corpus, a citation to the exact article.
 
 ---
 
 ## Measured results
 
-A 20-question bilingual golden set (18 answerable, 2 deliberately unanswerable),
-relevance labelled at article level. Reproduce with `make ablation-dense`.
+![Retrieval benchmark](docs/images/retrieval-benchmark.svg)
 
-**With a real multilingual embedding model**
-(`paraphrase-multilingual-MiniLM-L12-v2`, 384-dim):
+20-question bilingual golden set (18 answerable, 2 deliberately unanswerable),
+relevance labelled at article level, real `paraphrase-multilingual-MiniLM-L12-v2`.
+Reproduce with `make ablation-dense`.
 
 | Variant | recall@5 | MRR | nDCG@5 | DE hit-rate | EN hit-rate |
 |---|---|---|---|---|---|
@@ -29,245 +43,154 @@ relevance labelled at article level. Reproduce with `make ablation-dense`.
 
 `citation grounding = 1.000` · `abstention on unanswerable = 1.000`
 
-### What this actually shows — including where it contradicts the design
+### The finding — including where it contradicts my own design
 
-**1. Lexical retrieval fails cross-lingually.** BM25 answers only **25%** of the
-German questions against an English corpus, because a German query and an
-English article share almost no tokens. A multilingual dense model takes that to
-**100%**. This is the result that justifies the whole retrieval layer.
+**Lexical retrieval fails cross-lingually.** BM25 answers **25%** of the German
+questions against an English corpus; a multilingual dense model answers **100%**.
 
-**2. Hybrid fusion does *not* beat dense alone here — it slightly hurts.**
-Dense-only leads hybrid on MRR (0.972 vs 0.944) and nDCG (0.979 vs 0.959).
-Fusing an unhelpful lexical ranking back in pushes correct passages down.
+**Hybrid fusion does *not* beat dense alone here — it slightly hurts.**
+Dense-only leads on MRR (0.972 vs 0.944) and nDCG (0.979 vs 0.959).
 
-A paired bootstrap over per-query recall confirms there is nothing to claim:
+An earlier version of this README claimed hybrid was the winner. That claim came
+from benchmarking against the built-in *hashing* embedder, where both arms were
+measuring lexical overlap and the fusion combined two views of one signal.
+Swapping in a real model reversed it. A paired bootstrap over per-query
+differences confirms there is nothing left to claim:
 
 ```
 hybrid vs dense_only : mean diff +0.000, 95% CI [+0.000, +0.000] -> not significant
 hybrid vs bm25_only  : mean diff +0.167, 95% CI [+0.000, +0.333] -> not significant
 ```
 
-An earlier version of this README claimed hybrid was the winner. That claim came
-from benchmarking against the *hashing* embedder, where BM25 and a lexical
-"dense" retriever were measuring nearly the same signal. Swapping in a real
-model reversed it. The old table is preserved in
-[`docs/evaluation.md`](docs/evaluation.md) as a worked example of how a weak
-baseline can manufacture a positive result.
-
-**3. The benchmark has saturated and can no longer discriminate.** Dense and
-hybrid both hit recall 1.000 — at n=18 there is no headroom left to measure an
-improvement in. Expanding the corpus and the golden set is the top roadmap item,
-and until then no ranking claim between these two is defensible.
-
-> Why hybrid retrieval is still in the codebase: this corpus is small, clean and
-> semantically homogeneous, which is close to the best case for a dense model.
-> Lexical matching earns its place on exact identifiers — article numbers, defined
-> terms, rare acronyms — which this golden set barely tests. It stays behind a
-> flag, off the recommended path, with the measurement that says so.
-
-Numbers from the `hashing` provider are in
-[`eval/results_hashing.json`](eval/results_hashing.json); the dense run is in
-[`eval/results_local_dense.json`](eval/results_local_dense.json). CI gates on the
-hashing provider because it is deterministic and needs no model download — it
-guards pipeline logic, not model quality.
+**The benchmark has also saturated** — both reach recall 1.000 at n=18, so it can
+no longer discriminate between them. Both tables and the full post-mortem are in
+[`docs/evaluation.md`](docs/evaluation.md), kept as a worked example of how a
+weak baseline manufactures a positive result.
 
 ---
 
 ## Quickstart
 
-No API key, no model download, no network:
-
 ```bash
-git clone https://github.com/Sunitha7S/rag-compliance-assistant
-cd rag-compliance-assistant
 pip install -e ".[dev]"
-make eval          # lexical baseline, runs anywhere
-make run           # serve on http://localhost:8000
+make eval      # lexical baseline — no key, no model, no network
+make run       # http://localhost:8000
 ```
 
-With real semantic retrieval (downloads a ~470 MB model once):
+Real semantic retrieval (downloads a ~470 MB model once):
 
 ```bash
 make install-dense
 EMBEDDING_PROVIDER=local EMBEDDING_STRICT=true make run
-make ablation-dense   # reproduces the table above
+make ablation-dense
 ```
 
-```bash
-curl -X POST http://localhost:8000/query \
-  -H 'content-type: application/json' \
-  -d '{"question":"Was sind die Meldefristen bei einer Datenpanne?"}'
-```
-
-```json
-{
-  "question": "Was sind die Meldefristen bei einer Datenpanne?",
-  "answer": "The controller shall ... not later than 72 hours after having become aware of it. [1]",
-  "abstained": false,
-  "citations": [
-    { "chunk_id": "gdpr_excerpt::0", "label": "gdpr_excerpt Art. 33(1)", "quote": "In the case of a personal data breach..." }
-  ],
-  "latency_ms": 4.1
-}
-```
-
-Full stack with a persistent vector store:
-
-```bash
-docker compose up --build     # API + Qdrant
-```
+Full stack with a persistent vector store: `docker compose up --build`
 
 ---
 
 ## Architecture
 
-```
-                  ┌───────────────┐
-   documents ───► │   chunking    │  structure-aware: keeps Art. 33(1) intact
-                  └───────┬───────┘
-                          ▼
-           ┌──────────────┴──────────────┐
-           ▼                             ▼
-   ┌───────────────┐            ┌────────────────┐
-   │  BM25 index   │            │  vector store  │  in-memory (exact) or Qdrant
-   │  (lexical)    │            │    (dense)     │
-   └───────┬───────┘            └────────┬───────┘
-           └──────────────┬──────────────┘
-                          ▼
-                 ┌─────────────────┐
-                 │  RRF fusion     │  rank-based, no per-corpus tuning
-                 └────────┬────────┘
-                          ▼
-                 ┌─────────────────┐
-                 │   answerer      │  extractive (default) or Claude
-                 │  cites or abstains
-                 └────────┬────────┘
-                          ▼
-                    Answer + Citations
+```mermaid
+graph LR
+    C["client"] --> MW["size limit<br/>rate limit"] --> API["FastAPI"]
+    API --> CH["chunker<br/>article-aware"] --> DS[("SQLite<br/>source of truth")]
+    DS -.->|rebuilt at startup| BM["BM25"]
+    DS -.->|rebuilt at startup| VS[("vectors<br/>memory or Qdrant")]
+    API --> R["RRF fusion"]
+    BM --> R
+    VS --> R
+    R -->|resolve ids| DS
+    R --> G["answerer<br/>cites or abstains"] --> C
+
+    classDef truth fill:#1f6f3f,stroke:#0d3b21,color:#fff
+    class DS truth
 ```
 
-### Design decisions worth defending
+Four detailed diagrams — components, request flow, retrieval, evaluation gate —
+in [`docs/architecture.md`](docs/architecture.md).
+
+### Decisions worth defending in an interview
+
+**Vectors are a derived index, never a source of truth.** Chunks live in SQLite;
+BM25 and the vector store are rebuilt from it at startup. That is what makes
+restart behaviour correct by construction instead of by keeping three structures
+in sync by hand — and it removes orphaned vectors, since every hit is resolved
+against the document store.
 
 **RRF instead of weighted score fusion.** BM25 scores are unbounded and
-corpus-dependent; cosine similarity is bounded in `[-1, 1]`. Combining them
-numerically needs a normalisation that must be re-tuned per corpus and breaks
-silently when either score distribution shifts. RRF fuses on *rank*, so it needs
-no tuning. The cost is losing score margin — which is why every result still
-carries its per-retriever components for debugging.
+corpus-dependent; cosine is bounded. Mixing them numerically needs a
+per-corpus normalisation that breaks silently when either distribution shifts.
+RRF fuses on rank and needs no tuning.
 
-**Structure-aware chunking.** Fixed-size chunking is the most common cause of
-bad RAG on legal text: it splits an article away from its own numbering, so the
-passage can no longer be cited. The chunker segments on article and paragraph
-structure first and only windows what is genuinely too long, with children
-inheriting their parent's labels so citations survive the split.
+**Structure-aware chunking.** Fixed-size chunking splits an article from its own
+numbering, making the passage impossible to cite. Segments follow article and
+paragraph structure; windowed children inherit their parent's labels.
 
-**Relevance judged at article level, not chunk level.** Chunk ids change
-whenever the chunker changes. Chunk-level labels would rot silently and make the
-benchmark unfalsifiable; article labels stay stable across chunking changes.
+**Relevance labelled at article level.** Chunk ids move whenever the chunker
+changes; chunk-level labels would rot silently and make the benchmark
+unfalsifiable.
 
-**Abstention is measured, not assumed.** Two golden-set questions are answerable
-from neither document. A system that never abstains gets caught by the harness
-instead of in production. Answers carrying no valid citation are marked
-`abstained` by construction.
+**Abstention is measured, not assumed.** Two golden questions are answerable from
+neither document. Answers carrying no valid citation are marked `abstained` by
+construction, and hallucinated citation indices are dropped rather than kept.
 
-**Hallucinated citations are dropped.** If the generator cites `[7]` when five
-passages were supplied, the index is discarded rather than kept — silently
-keeping it would corrupt the audit trail. `citation_grounding` measures this on
-every run and needs no judge model, so it runs in CI rather than only when an
-API key is present.
-
-**The core has no third-party dependencies.** Retrieval, metrics and the
-evaluation harness import only the standard library. CI proves it by running the
-suite a second time with nothing installed.
+**A fallback that lies is worse than a crash.** If the embedding provider fails
+to load, the substitution is logged, recorded in `fallback_reason`, and exposed
+in `/health`. Benchmarks run `strict=true` and fail instead — a lexical score
+must never be published under a dense label.
 
 ---
 
-## Evaluation harness
+## Production engineering
 
-```bash
-make eval        # headline metrics
-make ablation    # BM25 vs dense vs hybrid
-make gate        # fail the build on regression vs eval/baseline.json
-```
+| Concern | Implementation |
+|---|---|
+| Durability | SQLite document store; survives restart, verified in CI by restarting the container |
+| Request limits | 413 above `MAX_REQUEST_BYTES`, enforced in raw ASGI so the body is counted, not consumed |
+| Rate limiting | per-client token bucket in a bounded LRU; 429 + `Retry-After` |
+| Config safety | validated at startup — a bad value exits with reasons, not a broken first request |
+| Health | `/health` (liveness, secrets redacted) vs `/ready` (503 while the index is empty) |
+| Observability | `x-request-id` on every response and log line |
+| Container | multi-stage, non-root uid 10001, healthcheck, `/app/state` volume |
+| CI | 3 jobs — tests on 3.11/3.12, retrieval regression gate, Docker build + 413 + restart-durability probe |
 
-The gate compares against a committed baseline and exits non-zero when
-`recall@5`, `MRR` or `abstention_rate` fall beyond tolerance. It runs on every
-push, so a change that quietly degrades retrieval fails before it merges.
+Deployment guide: [`docs/deployment.md`](docs/deployment.md) · Fly.io config: [`fly.toml`](fly.toml)
 
-Metrics are implemented from first principles in [`eval/metrics.py`](eval/metrics.py)
-— recall@k, precision@k, MRR, nDCG@k, citation grounding, and a percentile
-bootstrap CI with a fixed seed. A single mean over 18 questions is noise; the
-interval is what makes "retrieval improved" defensible.
+## What this does not do
 
----
-
-## Project layout
-
-```
-src/rag_compliance/
-  chunking.py     structure-aware segmentation for legal text
-  bm25.py         Okapi BM25, implemented directly
-  embeddings.py   hashing embedder (default) + sentence-transformers backend
-  store.py        in-memory exact search + Qdrant, one protocol
-  retrieval.py    hybrid retrieval and RRF fusion
-  generation.py   extractive + Claude answerers, citation enforcement
-  pipeline.py     ingestion → retrieval → answering
-  api.py          FastAPI surface (pydantic lives only here)
-  serve.py        ASGI entry point; ingests the corpus at startup
-eval/
-  golden_set.py   20 bilingual queries, article-level relevance labels
-  metrics.py      retrieval + grounding metrics, dependency-free
-  run_eval.py     harness, ablation, and the regression gate
-  baseline.json   committed baseline the gate compares against
-tests/            47 tests, runnable with or without pytest
-```
+- **No answer-correctness metric.** Grounding proves citations point at retrieved
+  passages, not that the answer is right — that needs a judge with measured
+  inter-rater agreement.
+- **No reranking.** Candidates are fused, not re-scored by a cross-encoder.
+- **Small corpus.** Ten articles. The benchmark saturates; expanding it is the
+  top roadmap item.
+- **Single-writer storage.** Multi-replica needs Qdrant plus a Postgres document
+  store behind the same protocol.
+- **Not legal advice.** Excerpts are abridged and reformatted.
 
 ## Configuration
-
-Every setting has a working default; see [`.env.example`](.env.example).
-`GET /health` returns the effective configuration with secrets redacted.
 
 | Variable | Default | Effect |
 |---|---|---|
 | `EMBEDDING_PROVIDER` | `hashing` | `hashing` \| `local` \| `api` |
-| `EMBEDDING_STRICT` | `false` | fail instead of falling back to lexical |
-| `DB_PATH` | `data/chunks.db` | durable chunk storage; **mount as a volume** |
-| `TOP_K` / `CANDIDATE_K` | `5` / `20` | returned vs. fused candidates |
-| `RRF_K` | `60` | rank-damping constant |
+| `EMBEDDING_STRICT` | `false` | fail rather than fall back to lexical |
+| `DB_PATH` | `data/chunks.db` | durable storage — **mount as a volume** |
 | `QDRANT_URL` | unset | unset → in-process exact search |
 | `ANTHROPIC_API_KEY` | unset | unset → deterministic extractive answerer |
 | `RATE_LIMIT_ENABLED` | `true` | per-client token bucket |
-| `MAX_REQUEST_BYTES` | `1048576` | oversized bodies get 413 |
 
-Configuration is validated at startup: a bad value exits with a listed reason
-rather than failing on the first request. See
-[`docs/deployment.md`](docs/deployment.md).
+Full list in [`.env.example`](.env.example).
 
-## What this does not do
+## Layout
 
-- **No answer-correctness metric.** Grounding verifies citations point at
-  retrieved passages, not that the answer is right. That needs a judge with
-  measured inter-rater agreement.
-- **No reranking.** Candidates are fused, not re-scored by a cross-encoder.
-- **Not legal advice.** Corpus excerpts are abridged and reformatted.
-- **Single-writer storage.** SQLite; multi-replica deployments need Qdrant for
-  vectors and a Postgres document store.
-- **No load testing.** Single-request latency is reported; throughput is not
-  characterised.
+```
+src/rag_compliance/   chunking · bm25 · embeddings · store · docstore
+                      retrieval · generation · pipeline · api · security
+eval/                 golden_set · metrics · run_eval · plot_results · baseline.json
+tests/                77 tests, runnable with or without pytest
+docs/                 architecture · evaluation · deployment · demo-assets
+```
 
-## Roadmap
-
-- [ ] Expand the corpus and golden set until the benchmark stops saturating
-- [ ] Cross-encoder reranking over the fused candidate set
-- [ ] LLM-as-judge faithfulness scoring with inter-rater agreement
-- [ ] Ingestion for EUR-Lex PDF/HTML exports
-- [ ] Prometheus metrics and a Grafana panel
-
-## Data & licence
-
-Corpus excerpts are drawn from publicly available EU legislation (GDPR
-Regulation 2016/679; AI Act Regulation 2024/1689) and are included for
-evaluation. They are abridged and reformatted, and are **not** a legal source of
-truth — this project is an engineering demonstration, not legal advice.
-
-MIT licensed. Code by [Sunitha](https://github.com/Sunitha7S).
+MIT licensed. Corpus excerpts from GDPR (2016/679) and the AI Act (2024/1689).
+Code by [Sunitha](https://github.com/Sunitha7S).
