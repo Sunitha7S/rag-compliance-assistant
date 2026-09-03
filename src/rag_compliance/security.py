@@ -1,0 +1,195 @@
+"""Request-size limiting and rate limiting.
+
+Both exist because this service can be configured to call a paid LLM API. An
+unauthenticated, unlimited endpoint in front of a metered backend is a billing
+incident waiting to happen, and an unbounded request body is an OOM waiting to
+happen. Safe defaults are on; they are relaxed by configuration, not by
+forgetting to add them.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections import OrderedDict
+
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+
+logger = logging.getLogger(__name__)
+
+
+class _BodyTooLarge(Exception):
+    """Raised from the wrapped receive channel when the body exceeds the cap."""
+
+
+class BodySizeLimitMiddleware:
+    """Reject oversized request bodies with 413.
+
+    Written as raw ASGI rather than on ``BaseHTTPMiddleware`` deliberately.
+    Enforcing a limit means inspecting the request body, and a
+    ``BaseHTTPMiddleware`` that consumes ``request.stream()`` leaves the
+    downstream handler with an empty body — every POST then fails validation with
+    a 422 that looks nothing like its actual cause. Wrapping the ``receive``
+    channel counts bytes without consuming them.
+
+    ``Content-Length`` is checked first so an oversized upload is refused before
+    it is read. The header is advisory, so bytes are also counted as they stream:
+    a chunked request that omits it would otherwise walk straight past the check.
+    """
+
+    def __init__(self, app, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        for name, value in scope.get("headers", []):
+            if name == b"content-length":
+                try:
+                    declared = int(value)
+                except ValueError:
+                    await self._error(send, 400, "invalid Content-Length header")
+                    return
+                if declared > self.max_bytes:
+                    await self._error(send, 413, self._message())
+                    return
+                break
+
+        received = 0
+        response_started = False
+
+        async def counting_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise _BodyTooLarge
+            return message
+
+        async def tracking_send(message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counting_receive, tracking_send)
+        except _BodyTooLarge:
+            logger.warning("request body exceeded %d bytes", self.max_bytes)
+            # Only safe to write a 413 if the handler has not begun responding.
+            if not response_started:
+                await self._error(send, 413, self._message())
+
+    def _message(self) -> str:
+        return f"request body exceeds {self.max_bytes} bytes"
+
+    async def _error(self, send, status: int, detail: str) -> None:
+        response = JSONResponse({"detail": detail}, status_code=status)
+        await response(
+            {"type": "http"},
+            lambda: {"type": "http.request", "body": b"", "more_body": False},
+            send,
+        )
+
+
+class TokenBucket:
+    """Classic token bucket: sustained ``rate`` with a burst allowance.
+
+    A bucket refills continuously rather than resetting on a window boundary,
+    which avoids the burst-at-the-boundary behaviour of fixed windows.
+    """
+
+    __slots__ = ("capacity", "tokens", "refill_rate", "updated")
+
+    def __init__(self, capacity: float, refill_rate: float, now: float) -> None:
+        self.capacity = capacity
+        self.tokens = capacity
+        self.refill_rate = refill_rate
+        self.updated = now
+
+    def consume(self, now: float, amount: float = 1.0) -> bool:
+        elapsed = max(0.0, now - self.updated)
+        self.tokens = min(self.capacity, self.tokens + elapsed * self.refill_rate)
+        self.updated = now
+        if self.tokens >= amount:
+            self.tokens -= amount
+            return True
+        return False
+
+    def retry_after(self, amount: float = 1.0) -> float:
+        deficit = max(0.0, amount - self.tokens)
+        return deficit / self.refill_rate if self.refill_rate > 0 else 0.0
+
+
+class RateLimitMiddleware(BaseHTTPMiddleware):
+    """Per-client token-bucket rate limiting.
+
+    Clients are keyed by source address. ``X-Forwarded-For`` is honoured only
+    when ``trust_forwarded_for`` is set, because behind no proxy that header is
+    attacker-controlled and would let anyone mint unlimited identities.
+
+    Buckets are held in a bounded LRU map: an unbounded dict keyed by client
+    address is itself a memory-exhaustion vector.
+    """
+
+    def __init__(
+        self,
+        app,
+        requests: int,
+        window_s: float,
+        burst: int,
+        exempt_paths: frozenset[str] = frozenset({"/health", "/ready", "/docs", "/openapi.json"}),
+        max_clients: int = 10_000,
+        trust_forwarded_for: bool = False,
+    ) -> None:
+        super().__init__(app)
+        self.refill_rate = requests / window_s if window_s > 0 else 0.0
+        self.capacity = float(max(burst, 1))
+        self.exempt_paths = exempt_paths
+        self.max_clients = max_clients
+        self.trust_forwarded_for = trust_forwarded_for
+        self._buckets: OrderedDict[str, TokenBucket] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def _client_key(self, request: Request) -> str:
+        if self.trust_forwarded_for:
+            forwarded = request.headers.get("x-forwarded-for")
+            if forwarded:
+                return forwarded.split(",")[0].strip()
+        return request.client.host if request.client else "unknown"
+
+    def _allow(self, key: str) -> tuple[bool, float]:
+        now = time.monotonic()
+        with self._lock:
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                bucket = TokenBucket(self.capacity, self.refill_rate, now)
+                self._buckets[key] = bucket
+                if len(self._buckets) > self.max_clients:
+                    self._buckets.popitem(last=False)
+            else:
+                self._buckets.move_to_end(key)
+            allowed = bucket.consume(now)
+            return allowed, bucket.retry_after()
+
+    async def dispatch(self, request: Request, call_next):
+        if request.url.path in self.exempt_paths:
+            return await call_next(request)
+
+        key = self._client_key(request)
+        allowed, retry_after = self._allow(key)
+        if not allowed:
+            logger.warning("rate limit exceeded client=%s path=%s", key, request.url.path)
+            return JSONResponse(
+                {"detail": "rate limit exceeded"},
+                status_code=429,
+                headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
+            )
+        return await call_next(request)
