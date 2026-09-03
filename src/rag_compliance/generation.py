@@ -17,7 +17,8 @@ feature on regulatory text, where a confident wrong answer is worse than none.
 from __future__ import annotations
 
 import re
-from typing import Protocol, Sequence
+from collections.abc import Sequence
+from typing import Protocol
 
 from .bm25 import tokenize
 from .models import Answer, Citation, ScoredChunk

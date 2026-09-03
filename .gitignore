@@ -20,6 +20,13 @@ htmlcov/
 # committed, because the regression gate compares against it.
 eval/results.json
 
+# Durable runtime state. The corpus under data/corpus IS committed; the SQLite
+# database built from it at runtime is not.
+data/chunks.db
+data/chunks.db-wal
+data/chunks.db-shm
+state/
+
 # Local corpora and model caches
 data/local/
 *.pt

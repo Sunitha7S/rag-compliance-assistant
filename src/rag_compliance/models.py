@@ -8,7 +8,7 @@ HTTP boundary in :mod:`rag_compliance.api`.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 

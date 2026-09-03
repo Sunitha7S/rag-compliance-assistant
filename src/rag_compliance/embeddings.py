@@ -24,8 +24,9 @@ import logging
 import math
 import os
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol, Sequence, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from .bm25 import tokenize
 
@@ -81,7 +82,7 @@ def cosine(a: Sequence[float], b: Sequence[float]) -> float:
     """Cosine similarity. Inputs are assumed L2-normalised."""
     if len(a) != len(b):
         raise ValueError(f"dimension mismatch: {len(a)} != {len(b)}")
-    return sum(x * y for x, y in zip(a, b))
+    return sum(x * y for x, y in zip(a, b, strict=True))
 
 
 class HashingEmbedder:
@@ -111,7 +112,8 @@ class HashingEmbedder:
             vec = [0.0] * self.dim
             tokens = tokenize(text)
             features = list(tokens)
-            features.extend(f"{a}_{b}" for a, b in zip(tokens, tokens[1:]))
+            # Uneven by construction: n tokens yield n-1 bigrams.
+            features.extend(f"{a}_{b}" for a, b in zip(tokens, tokens[1:], strict=False))
             for feature in features:
                 index, sign = self._bucket(feature)
                 # Long compound German nouns would otherwise dominate a vector
@@ -253,7 +255,7 @@ class CachingEmbedder:
         if missing:
             computed = self._inner.embed([texts[i] for i in missing])
             with self._lock:
-                for i, vector in zip(missing, computed):
+                for i, vector in zip(missing, computed, strict=True):
                     results[i] = vector
                     if len(self._cache) < self.max_entries:
                         self._cache[keys[i]] = vector

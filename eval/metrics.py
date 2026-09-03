@@ -11,7 +11,7 @@ Every function takes ``retrieved`` as a ranked list of chunk or document ids and
 from __future__ import annotations
 
 import math
-from typing import Iterable, Sequence
+from collections.abc import Iterable, Sequence
 
 
 def recall_at_k(retrieved: Sequence[str], relevant: Iterable[str], k: int) -> float:
@@ -160,7 +160,7 @@ def paired_bootstrap(
         return {"mean_diff": 0.0, "ci_low": 0.0, "ci_high": 0.0, "p_a_better": 0.0,
                 "significant": 0.0, "n": 0.0}
 
-    diffs = [a - b for a, b in zip(a_scores, b_scores)]
+    diffs = [a - b for a, b in zip(a_scores, b_scores, strict=True)]
     observed = sum(diffs) / n
 
     state = seed

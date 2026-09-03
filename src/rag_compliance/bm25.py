@@ -17,10 +17,7 @@ _TOKEN_RE = re.compile(r"[0-9a-zà-öø-ÿ]+", re.IGNORECASE)
 # Kept intentionally small. Aggressive stop-word removal hurts on legal text,
 # where "right to be forgotten" and "shall not" carry real meaning.
 _STOPWORDS = frozenset(
-    """
-    a an and are as at be by for from in is it of on or that the to with
-    der die das und ist im den von zu mit fuer für auf dem des
-    """.split()
+    ["a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it", "of", "on", "or", "that", "the", "to", "with", "der", "die", "das", "und", "ist", "im", "den", "von", "zu", "mit", "fuer", "für", "auf", "dem", "des"]
 )
 
 

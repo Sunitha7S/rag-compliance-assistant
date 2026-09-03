@@ -20,16 +20,14 @@ from eval.metrics import (  # noqa: E402
 )
 from rag_compliance.chunking import chunk_document  # noqa: E402
 from rag_compliance.config import Settings  # noqa: E402
-from rag_compliance.embeddings import HashingEmbedder  # noqa: E402
 from rag_compliance.generation import (  # noqa: E402
     ABSTAIN_TEXT,
     ExtractiveAnswerer,
     build_context_block,
     parse_citation_indices,
 )
-from rag_compliance.models import Chunk, ScoredChunk  # noqa: E402
+from rag_compliance.models import ScoredChunk  # noqa: E402
 from rag_compliance.pipeline import RagPipeline  # noqa: E402
-from rag_compliance.retrieval import HybridRetriever  # noqa: E402
 
 TEXT = """\
 Article 33 Notification of a personal data breach

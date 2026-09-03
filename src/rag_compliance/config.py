@@ -93,7 +93,7 @@ class Settings:
     log_level: str = "INFO"
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         return cls(
             corpus_dir=os.environ.get("CORPUS_DIR", cls.corpus_dir),
             db_path=os.environ.get("DB_PATH", cls.db_path),

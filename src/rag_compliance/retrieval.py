@@ -14,8 +14,8 @@ Outperforms Condorcet and Individual Rank Learning Methods".
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 from .bm25 import BM25Index
 from .docstore import DocumentStore, SqliteDocumentStore

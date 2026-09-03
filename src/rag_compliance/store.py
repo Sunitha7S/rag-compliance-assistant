@@ -13,7 +13,8 @@ implements the same protocol for deployments needing persistence and ANN search.
 from __future__ import annotations
 
 import hashlib
-from typing import Protocol, Sequence
+from collections.abc import Sequence
+from typing import Protocol
 
 from .embeddings import cosine
 from .models import Chunk
@@ -57,7 +58,7 @@ class InMemoryVectorStore:
     def upsert(self, chunks: Sequence[Chunk], vectors: Sequence[Sequence[float]]) -> None:
         if len(chunks) != len(vectors):
             raise ValueError(f"got {len(chunks)} chunks but {len(vectors)} vectors")
-        for chunk, vector in zip(chunks, vectors):
+        for chunk, vector in zip(chunks, vectors, strict=True):
             self._vectors[chunk.chunk_id] = list(vector)
 
     def search(self, vector: Sequence[float], top_k: int) -> list[tuple[str, float]]:
@@ -123,7 +124,7 @@ class QdrantVectorStore:
                 # Only the id is stored; text lives in the document store.
                 payload={"chunk_id": chunk.chunk_id, "doc_id": chunk.doc_id},
             )
-            for chunk, vector in zip(chunks, vectors)
+            for chunk, vector in zip(chunks, vectors, strict=True)
         ]
         self._client.upsert(collection_name=self._collection, points=points, wait=True)
 
