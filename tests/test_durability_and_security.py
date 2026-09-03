@@ -1,0 +1,436 @@
+"""Restart durability, configuration validation and the security limits.
+
+The restart tests are the regression guard for the bug these changes fix:
+chunks used to live only in per-process dictionaries, so anything added through
+``/ingest`` disappeared on restart while its vectors survived in Qdrant as
+unresolvable orphans.
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
+
+from rag_compliance.config import Settings  # noqa: E402
+from rag_compliance.docstore import SqliteDocumentStore  # noqa: E402
+from rag_compliance.embeddings import (  # noqa: E402
+    CachingEmbedder,
+    HashingEmbedder,
+    build_embedder,
+)
+from rag_compliance.models import Chunk  # noqa: E402
+from rag_compliance.pipeline import RagPipeline  # noqa: E402
+from rag_compliance.security import TokenBucket  # noqa: E402
+from rag_compliance.store import qdrant_point_id  # noqa: E402
+
+TEXT = """\
+Article 33 Notification of a personal data breach
+
+1. The controller shall notify the supervisory authority not later than 72 hours after becoming aware of it.
+
+2. The processor shall notify the controller without undue delay.
+"""
+
+OTHER = "Article 9 Risk management system\n\n1. A risk management system shall be established.\n"
+
+
+def _chunk(chunk_id: str = "d::0", doc_id: str = "d") -> Chunk:
+    return Chunk(chunk_id=chunk_id, doc_id=doc_id, text="some text", ordinal=0)
+
+
+# --- document store ---------------------------------------------------------
+
+
+def test_docstore_roundtrip_and_count():
+    store = SqliteDocumentStore(":memory:")
+    assert len(store) == 0
+    store.put([_chunk("a::0", "a"), _chunk("a::1", "a")])
+    assert len(store) == 2
+    assert store.get("a::0").chunk_id == "a::0"
+    assert store.get("missing") is None
+
+
+def test_docstore_put_is_idempotent():
+    store = SqliteDocumentStore(":memory:")
+    store.put([_chunk()])
+    store.put([_chunk()])
+    assert len(store) == 1
+
+
+def test_docstore_delete_document():
+    store = SqliteDocumentStore(":memory:")
+    store.put([_chunk("a::0", "a"), _chunk("b::0", "b")])
+    assert store.delete_document("a") == 1
+    assert len(store) == 1
+    assert store.document_ids() == ["b"]
+
+
+def test_docstore_iteration_is_ordered():
+    store = SqliteDocumentStore(":memory:")
+    store.put([
+        Chunk(chunk_id="d::2", doc_id="d", text="c", ordinal=2),
+        Chunk(chunk_id="d::0", doc_id="d", text="a", ordinal=0),
+        Chunk(chunk_id="d::1", doc_id="d", text="b", ordinal=1),
+    ])
+    assert [c.ordinal for c in store.iter_chunks()] == [0, 1, 2]
+
+
+def test_docstore_persists_across_connections():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "chunks.db"
+        first = SqliteDocumentStore(path)
+        first.put([_chunk()])
+        first.close()
+
+        second = SqliteDocumentStore(path)
+        assert len(second) == 1
+        assert second.get("d::0") is not None
+        second.close()
+
+
+# --- restart durability -----------------------------------------------------
+
+
+def test_ingested_document_survives_restart():
+    """The bug this suite exists for."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db = str(Path(tmp) / "chunks.db")
+
+        first = RagPipeline(Settings(db_path=db, corpus_dir=tmp))
+        first.ingest_text("gdpr", TEXT)
+        before = first.query("How many hours to notify?")
+        assert before.citations, "expected a citation before restart"
+        indexed_before = len(first.retriever)
+        first.docstore.close()
+
+        # A brand-new process would construct a fresh pipeline and restore.
+        second = RagPipeline(Settings(db_path=db, corpus_dir=tmp))
+        assert second.restore() == indexed_before
+
+        after = second.query("How many hours to notify?")
+        assert after.citations, "citations must survive a restart"
+        assert [c.chunk_id for c in after.citations] == [c.chunk_id for c in before.citations]
+        second.docstore.close()
+
+
+def test_retrieval_works_after_restore_without_reingest():
+    with tempfile.TemporaryDirectory() as tmp:
+        db = str(Path(tmp) / "chunks.db")
+        first = RagPipeline(Settings(db_path=db, corpus_dir=tmp))
+        first.ingest_text("gdpr", TEXT)
+        first.docstore.close()
+
+        second = RagPipeline(Settings(db_path=db, corpus_dir=tmp))
+        second.restore()
+        # BM25 is rebuilt from storage, so the lexical path works too.
+        results = second.retriever.retrieve("supervisory authority 72 hours", top_k=3)
+        assert results
+        assert all(r.chunk is not None for r in results)
+        second.docstore.close()
+
+
+def test_deleted_document_leaves_no_orphaned_vectors():
+    with tempfile.TemporaryDirectory() as tmp:
+        db = str(Path(tmp) / "chunks.db")
+        pipeline = RagPipeline(Settings(db_path=db, corpus_dir=tmp))
+        pipeline.ingest_text("gdpr", TEXT)
+        pipeline.ingest_text("aiact", OTHER)
+
+        removed = pipeline.delete_document("gdpr")
+        assert removed > 0
+        assert "gdpr" not in pipeline.docstore.document_ids()
+
+        # No result may reference the deleted document, from either retriever.
+        for query in ("72 hours supervisory authority", "risk management system"):
+            for result in pipeline.retriever.retrieve(query, top_k=10):
+                assert result.chunk.doc_id != "gdpr"
+        pipeline.docstore.close()
+
+
+def test_reingesting_replaces_rather_than_duplicates():
+    with tempfile.TemporaryDirectory() as tmp:
+        db = str(Path(tmp) / "chunks.db")
+        pipeline = RagPipeline(Settings(db_path=db, corpus_dir=tmp))
+        pipeline.ingest_text("gdpr", TEXT)
+        first_count = len(pipeline.retriever)
+
+        pipeline.ingest_text("gdpr", OTHER)
+        assert len(pipeline.docstore.document_ids()) == 1
+        # Stale chunks from the previous version must not linger.
+        texts = " ".join(c.text for c in pipeline.docstore.iter_chunks())
+        assert "72 hours" not in texts
+        assert first_count > 0
+        pipeline.docstore.close()
+
+
+def test_qdrant_point_ids_are_stable_and_distinct():
+    # An enumerate()-based id would collide across upserts; these must not.
+    assert qdrant_point_id("a::0") == qdrant_point_id("a::0")
+    assert qdrant_point_id("a::0") != qdrant_point_id("a::1")
+    assert qdrant_point_id("a::0") >= 0
+
+
+# --- embeddings -------------------------------------------------------------
+
+
+def test_build_embedder_rejects_unknown_provider():
+    try:
+        build_embedder("nonsense")
+    except ValueError:
+        return
+    raise AssertionError("expected ValueError for unknown provider")
+
+
+def test_unavailable_provider_falls_back_and_records_the_reason():
+    embedder = build_embedder("api", api_key="", strict=False)
+    info = embedder.describe()
+    assert info.provider == "hashing"
+    assert info.semantic is False
+    # The substitution must be visible, not silent.
+    assert info.fallback_reason
+
+
+def test_strict_mode_raises_instead_of_falling_back():
+    try:
+        build_embedder("api", api_key="", strict=True)
+    except RuntimeError:
+        return
+    raise AssertionError("strict mode must not fall back silently")
+
+
+def test_caching_embedder_serves_repeats_from_cache():
+    cache = CachingEmbedder(HashingEmbedder(dim=64))
+    first = cache.embed(["a", "b"])
+    second = cache.embed(["a", "b"])
+    assert first == second
+    assert cache.stats()["hits"] == 2
+    assert cache.stats()["misses"] == 2
+
+
+def test_caching_embedder_preserves_order_with_mixed_hits():
+    cache = CachingEmbedder(HashingEmbedder(dim=64))
+    cache.embed(["a"])
+    direct = HashingEmbedder(dim=64).embed(["a", "b", "c"])
+    mixed = cache.embed(["a", "b", "c"])
+    assert mixed == direct
+
+
+# --- configuration validation ----------------------------------------------
+
+
+def test_valid_settings_report_no_errors():
+    assert Settings().validate() == []
+
+
+def test_invalid_settings_are_reported():
+    cases = [
+        Settings(embedding_provider="bogus"),
+        Settings(embedding_provider="api", embedding_api_key=None),
+        Settings(top_k=0),
+        Settings(top_k=10, candidate_k=5),
+        Settings(chunk_overlap_words=500, chunk_max_words=100),
+        Settings(max_request_bytes=0),
+        Settings(log_level="LOUD"),
+    ]
+    for settings in cases:
+        assert settings.validate(), f"expected errors for {settings}"
+
+
+def test_raise_if_invalid_raises():
+    try:
+        Settings(top_k=0).raise_if_invalid()
+    except ValueError:
+        return
+    raise AssertionError("expected ValueError")
+
+
+def test_public_dict_redacts_every_secret():
+    public = Settings(
+        anthropic_api_key="sk-secret", embedding_api_key="emb-secret"
+    ).public_dict()
+    assert public["anthropic_api_key"] == "set"
+    assert public["embedding_api_key"] == "set"
+    blob = str(public)
+    assert "sk-secret" not in blob and "emb-secret" not in blob
+
+
+# --- token bucket -----------------------------------------------------------
+
+
+def test_token_bucket_allows_burst_then_blocks():
+    bucket = TokenBucket(capacity=3, refill_rate=1.0, now=0.0)
+    assert all(bucket.consume(0.0) for _ in range(3))
+    assert not bucket.consume(0.0)
+
+
+def test_token_bucket_refills_over_time():
+    bucket = TokenBucket(capacity=2, refill_rate=1.0, now=0.0)
+    bucket.consume(0.0)
+    bucket.consume(0.0)
+    assert not bucket.consume(0.0)
+    assert bucket.consume(1.0), "one token should have refilled after a second"
+
+
+def test_token_bucket_never_exceeds_capacity():
+    bucket = TokenBucket(capacity=2, refill_rate=100.0, now=0.0)
+    bucket.consume(0.0)
+    assert bucket.consume(1000.0)
+    assert bucket.tokens <= bucket.capacity
+
+
+def test_token_bucket_retry_after_is_positive_when_empty():
+    bucket = TokenBucket(capacity=1, refill_rate=2.0, now=0.0)
+    bucket.consume(0.0)
+    assert bucket.retry_after() > 0.0
+
+
+# --- HTTP limits ------------------------------------------------------------
+
+
+def _client():
+    from fastapi.testclient import TestClient
+
+    from rag_compliance.api import create_app
+
+    settings = Settings(
+        db_path=":memory:",
+        corpus_dir="data/corpus",
+        max_request_bytes=2048,
+        max_document_chars=1000,
+        rate_limit_enabled=False,
+    )
+    pipeline = RagPipeline(settings)
+    pipeline.ingest_text("gdpr", TEXT)
+    return TestClient(create_app(settings, pipeline=pipeline))
+
+
+def test_oversized_body_is_rejected_with_413():
+    try:
+        client = _client()
+    except Exception as exc:  # noqa: BLE001 - optional dependency
+        print(f"    (skipped: {exc})")
+        return
+    response = client.post("/ingest", json={"doc_id": "big", "text": "x" * 5000})
+    assert response.status_code == 413, response.status_code
+
+
+def test_normal_request_still_succeeds_under_the_limiter():
+    """Guards the regression where reading the body left handlers with none."""
+    try:
+        client = _client()
+    except Exception as exc:  # noqa: BLE001
+        print(f"    (skipped: {exc})")
+        return
+    response = client.post("/query", json={"question": "How many hours to notify?"})
+    assert response.status_code == 200, response.text
+    assert "x-request-id" in response.headers
+
+
+def test_rate_limit_returns_429_with_retry_after():
+    try:
+        from fastapi.testclient import TestClient
+
+        from rag_compliance.api import create_app
+    except Exception as exc:  # noqa: BLE001
+        print(f"    (skipped: {exc})")
+        return
+
+    settings = Settings(
+        db_path=":memory:",
+        corpus_dir="data/corpus",
+        rate_limit_enabled=True,
+        rate_limit_requests=1,
+        rate_limit_window_s=60.0,
+        rate_limit_burst=2,
+    )
+    pipeline = RagPipeline(settings)
+    pipeline.ingest_text("gdpr", TEXT)
+    client = TestClient(create_app(settings, pipeline=pipeline))
+
+    payload = {"question": "How many hours to notify?"}
+    statuses = [client.post("/query", json=payload).status_code for _ in range(5)]
+    assert 429 in statuses, statuses
+    limited = next(c for c in [client.post("/query", json=payload)] if c.status_code == 429)
+    assert "retry-after" in limited.headers
+
+
+def test_health_is_exempt_from_rate_limiting():
+    try:
+        from fastapi.testclient import TestClient
+
+        from rag_compliance.api import create_app
+    except Exception as exc:  # noqa: BLE001
+        print(f"    (skipped: {exc})")
+        return
+
+    settings = Settings(
+        db_path=":memory:",
+        corpus_dir="data/corpus",
+        rate_limit_enabled=True,
+        rate_limit_requests=1,
+        rate_limit_window_s=60.0,
+        rate_limit_burst=1,
+    )
+    pipeline = RagPipeline(settings)
+    pipeline.ingest_text("gdpr", TEXT)
+    client = TestClient(create_app(settings, pipeline=pipeline))
+    assert all(client.get("/health").status_code == 200 for _ in range(5))
+
+
+def test_ready_returns_503_when_index_is_empty():
+    try:
+        from fastapi.testclient import TestClient
+
+        from rag_compliance.api import create_app
+    except Exception as exc:  # noqa: BLE001
+        print(f"    (skipped: {exc})")
+        return
+
+    settings = Settings(db_path=":memory:", corpus_dir="data/corpus", rate_limit_enabled=False)
+    empty = RagPipeline(settings)
+    client = TestClient(create_app(settings, pipeline=empty))
+    assert client.get("/ready").status_code == 503
+    assert client.get("/health").status_code == 200
+
+
+def test_delete_endpoint_removes_document():
+    try:
+        client = _client()
+    except Exception as exc:  # noqa: BLE001
+        print(f"    (skipped: {exc})")
+        return
+    assert client.delete("/documents/gdpr").status_code == 200
+    assert client.delete("/documents/gdpr").status_code == 404
+
+
+def test_ingest_rejects_invalid_doc_id():
+    try:
+        client = _client()
+    except Exception as exc:  # noqa: BLE001
+        print(f"    (skipped: {exc})")
+        return
+    response = client.post("/ingest", json={"doc_id": "../etc/passwd", "text": "Article 1 Text."})
+    assert response.status_code == 422
+
+
+def run() -> int:
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    failed = 0
+    for test in tests:
+        try:
+            test()
+            print(f"  PASS  {test.__name__}")
+        except Exception as exc:  # noqa: BLE001 - report and continue
+            failed += 1
+            print(f"  FAIL  {test.__name__}: {exc}")
+    print(f"\n{len(tests) - failed}/{len(tests)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run())

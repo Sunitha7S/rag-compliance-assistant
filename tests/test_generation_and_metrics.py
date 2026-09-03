@@ -161,7 +161,8 @@ def test_evaluate_retrieval_shape():
 
 
 def _pipeline() -> RagPipeline:
-    pipeline = RagPipeline(Settings(corpus_dir="data/corpus"))
+    # ":memory:" keeps each test independent of any on-disk database.
+    pipeline = RagPipeline(Settings(corpus_dir="data/corpus", db_path=":memory:"))
     pipeline.ingest_text("gdpr", TEXT)
     return pipeline
 
@@ -175,7 +176,11 @@ def test_pipeline_ingest_and_query():
 
 def test_pipeline_stats_reports_backends():
     stats = _pipeline().stats()
-    assert stats["embedder"] == "HashingEmbedder"
+    embedder = stats["embedder"]
+    assert embedder["provider"] == "hashing"
+    # The report must say the vectors are not semantic, so a lexical score can
+    # never be mistaken for a dense one.
+    assert embedder["semantic"] is False
     assert stats["chunks_indexed"] > 0
 
 
