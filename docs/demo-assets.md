@@ -1,57 +1,71 @@
-# Demo assets — what to record
+# Demo assets — what to capture
 
-A reviewer spends 60 seconds. The GIF is what they actually watch, so it must
-prove the three claims the README makes, in order, without narration.
+A reviewer scrolls for about twenty seconds before deciding whether to read
+anything. In that window they look at pictures, so the pictures have to carry
+the claims the README makes.
 
-## 1. Demo GIF (the priority asset)
+The service now serves a browsable demo at `/`, which is what these assets
+capture. An earlier version of this file told you to film a terminal beside
+Swagger; that is obsolete — nobody needs to watch `curl` when the live URL
+answers a question in one click.
 
-**Target:** ≤ 20 s, ≤ 4 MB, 1280×720, ~12 fps, loops cleanly.
-**Place:** directly under the title in the README, above everything else.
-**Tool:** [ScreenToGif](https://www.screentogif.com/) on Windows.
+## The two screenshots that matter
 
-Record a terminal split beside a browser at `/docs`, and capture exactly this
-sequence — nothing else, no typing hesitation, no file browsing:
+Both are taken from the live deployment, at a viewport around 1200 px wide.
+Save them into `docs/images/`.
 
-| # | Seconds | Action | What it proves |
-|---|---|---|---|
-| 1 | 0–4 | `POST /query` with the **German** question `"Was sind die Meldefristen bei einer Datenpanne?"` → answer returns with `Art. 33(1)` citation | cross-lingual retrieval, the headline claim |
-| 2 | 4–8 | Expand the response to show `citations[]` and `latency_ms` | answers are auditable, not vibes |
-| 3 | 8–12 | `POST /query` asking something the corpus cannot answer → `abstained: true` | it refuses instead of hallucinating — the rarest thing to show |
-| 4 | 12–16 | Rapid-fire the endpoint until `429` with `Retry-After` | production limits are real, not documented-only |
-| 5 | 16–20 | `make ablation-dense` scrolling to the results table | the benchmark is reproducible in one command |
+### 1. `demo.png` — it answers, with sources
 
-Beat 3 is the one most candidates cannot show. Do not cut it for time — cut
-beat 5 instead.
+Open the live URL, click the **first** example ("What is the deadline for
+notifying a personal data breach…"), wait for the answer, then scroll so that the
+answer **and** the "Cited passages" block are both in frame.
 
-**Pre-flight:** clear the terminal, use a light-on-dark theme at ≥ 16 pt, set
-`RATE_LIMIT_BURST=3` so beat 4 triggers quickly, and pre-warm the model so no
-download appears mid-recording.
+This one image proves retrieval, grounding, citations, latency and a working
+deployment simultaneously. It belongs directly under the live-demo line at the
+top of the README:
 
-## 2. Screenshots
-
-| File | Content | Used in |
-|---|---|---|
-| `docs/images/swagger.png` | `/docs` showing all six endpoints | README API section |
-| `docs/images/health.png` | `/health` JSON with `embedder.semantic: true` and secrets shown as `"set"` | README production section |
-| `docs/images/ci.png` | green Actions run with all three jobs | README badge area |
-
-The `/health` shot matters more than it looks: it shows redaction working and
-the embedder self-reporting whether it is semantic.
-
-## 3. Benchmark visuals
-
-Already generated and committed — no recording needed:
-
-```bash
-python -m eval.plot_results eval/results_local_dense.json docs/images/retrieval-benchmark.svg
+```markdown
+![The demo answering a GDPR question, with the passage behind every citation](docs/images/demo.png)
 ```
 
-Regenerate whenever the ablation is re-run. SVG stays crisp at any zoom and
-needs no plotting dependency.
+### 2. `abstain.png` — it refuses
 
-## What NOT to record
+Click the **"Off-topic"** example and capture the `abstained` badge with the
+empty citation list.
 
-- Code scrolling — reviewers read code on GitHub, not in a GIF
-- `pip install` or model downloads — dead time
-- The IDE, file tree, or anything with a personal path or key visible
-- Anything longer than 20 s; a GIF that outlasts attention is worse than none
+Almost nothing in a junior portfolio demonstrates a system declining to answer.
+It is the most distinctive thing this project does, so it gets its own image
+rather than a sentence:
+
+```markdown
+Asked something the corpus cannot support, it abstains instead of guessing:
+
+![An out-of-corpus question returning an abstention with no citations](docs/images/abstain.png)
+```
+
+## What not to bother with
+
+| Asset | Why not |
+|---|---|
+| A demo GIF | Several times the effort of a screenshot, harder to scan, and it cannot be read at a glance in a PDF or a printed CV. The live URL already covers anyone who wants motion. |
+| A Swagger screenshot | `/docs` is generated, so it says nothing about this project. |
+| A CI screenshot | The badge already does that job, and it stays current. |
+| A terminal recording | Reviewers do not read terminals; they click links. |
+
+## Keeping them honest
+
+Retake both after any change to the demo page or the answerer, and **never**
+edit a screenshot to show a better answer than the deployed service gives. The
+whole argument of this repository is that the numbers and the behaviour are
+real; a touched-up screenshot forfeits that for nothing.
+
+Note that the hosted instance runs the lexical embedder, so a German question
+abstains there. That is a genuine measured limitation, documented in the README
+and visible in the demo — do not capture it as though it were a success, and do
+not hide it either.
+
+## Alt text
+
+Write the alt text as a description of what happened, not as a label. Screen
+readers and, increasingly, recruiters' preview tooling read it, and
+`![screenshot](…)` tells neither anything.
