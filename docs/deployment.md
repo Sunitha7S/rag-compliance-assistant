@@ -177,6 +177,31 @@ deployment takes, not because Fly is free — Fly requires a card.
 
 **Behind a proxy** — see *Who the rate limiter thinks you are* below.
 
+## Response headers
+
+Every response carries `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, applied by the
+outermost middleware so a 413 or a 429 is covered as well as a 200.
+
+The Content-Security-Policy is chosen by content type, not by route:
+
+| Response | Policy |
+|---|---|
+| JSON | `default-src 'none'` — it can load, frame and reach nothing |
+| The demo page | `default-src 'none'` plus a SHA-256 hash of each of its own inline `<style>` and `<script>` blocks, and `connect-src 'self'` for its call to `/query` |
+
+Hashing the inline blocks is what lets the page stay a single self-contained
+file without `'unsafe-inline'`, which would permit every injected script as well
+as the intended one. The hashes are computed from the page at startup rather
+than written into a constant, so editing the markup cannot leave a stale hash
+that breaks the demo in production while the tests still pass — and a test
+asserts the served header equals a freshly computed policy.
+
+**`/docs` and `/redoc` are exempt from CSP only.** Swagger UI is third-party and
+loads its assets from a CDN, so it cannot run under either policy. The choice was
+to weaken the policy for every response or to exempt two documentation routes;
+this does the latter, and they still receive the other three headers.
+
 ## Who the rate limiter thinks you are
 
 With no proxy, the peer address is the caller and `TRUSTED_PROXY_HOPS=0` (the

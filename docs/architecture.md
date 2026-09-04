@@ -13,8 +13,8 @@ graph TB
     Client["HTTP client"]
 
     subgraph API["FastAPI surface"]
-        MW["Middleware<br/>size limit → rate limit → request id"]
-        EP["/query · /ingest · /documents<br/>/health · /ready"]
+        MW["Middleware<br/>headers → size limit → rate limit → request id"]
+        EP["/ (demo page) · /query · /ingest<br/>/documents · /health · /ready"]
     end
 
     subgraph Core["Retrieval core — standard library only"]

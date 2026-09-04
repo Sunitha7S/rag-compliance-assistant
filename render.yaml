@@ -59,6 +59,13 @@ services:
       - key: MAX_REQUEST_BYTES
         value: "1048576"
 
+      # Render does not document how many proxies sit in front of a service, and
+      # setting this higher than the real chain would read the caller-supplied
+      # end of X-Forwarded-For and make the limit bypassable. Zero keys on the
+      # peer address: coarser, and safe. See docs/deployment.md.
+      - key: TRUSTED_PROXY_HOPS
+        value: "0"
+
       - key: LOG_LEVEL
         value: INFO
 
