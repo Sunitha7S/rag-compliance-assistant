@@ -99,6 +99,14 @@ jobs:
 
           curl -sf http://localhost:8000/health
           curl -sf http://localhost:8000/ready
+
+          # The demo page is package data. If `package-data` is ever dropped from
+          # pyproject the image still builds and every test above still passes,
+          # and only the deployed root path breaks — which is the first thing
+          # anyone opens. Assert it inside the container, where it can fail.
+          curl -sf http://localhost:8000/ | grep -q "RAG Compliance Assistant" \
+            || { echo "the demo page did not ship in the image"; docker logs rag; exit 1; }
+
           curl -sf -X POST http://localhost:8000/query \
             -H 'content-type: application/json' \
             -d '{"question":"What is the deadline for notifying a personal data breach?"}'

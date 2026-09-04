@@ -38,6 +38,11 @@ Repository = "https://github.com/Sunitha7S/rag-compliance-assistant"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# The demo page is served from the installed package, so it has to travel in the
+# wheel. Without this the container builds cleanly and then 500s on `/`.
+[tool.setuptools.package-data]
+rag_compliance = ["static/*.html"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

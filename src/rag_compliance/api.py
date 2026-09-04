@@ -9,6 +9,11 @@ Two liveness endpoints, deliberately distinct:
 * ``/ready``  — the process is up *and* has a usable index. Used by a load
   balancer, which should not send traffic to an instance that would answer
   every question with an abstention.
+
+``/`` serves a single self-contained page that drives ``/query`` from the
+browser. A deployed API whose root returns 404 is indistinguishable from a
+broken one to anyone who did not write it, and the page costs no dependency:
+it is package data read once at startup, with no build step and no CDN.
 """
 
 from __future__ import annotations
@@ -16,9 +21,11 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from importlib import resources
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings
@@ -54,6 +61,16 @@ class QueryResponse(BaseModel):
     citations: list[CitationModel]
     latency_ms: float
     request_id: str
+
+
+def _demo_page() -> str:
+    """Read the demo page out of the package.
+
+    Deliberately not guarded: the file is package data, so a miss means the
+    wheel was built wrong. Failing at startup surfaces that in CI, whereas a
+    silent fallback would ship a broken root path to production.
+    """
+    return resources.files("rag_compliance").joinpath("static/index.html").read_text("utf-8")
 
 
 def create_app(settings: Settings | None = None, pipeline: RagPipeline | None = None) -> FastAPI:
@@ -106,6 +123,15 @@ def create_app(settings: Settings | None = None, pipeline: RagPipeline | None = 
         response = await call_next(request)
         response.headers["x-request-id"] = request_id
         return response
+
+    # Read once, not per request: the page never changes for the life of the
+    # process, and a 0.1-CPU free instance should not re-read it on every hit.
+    demo_page = _demo_page()
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def index() -> HTMLResponse:
+        """The browsable demo. Excluded from the schema; it is not an API."""
+        return HTMLResponse(demo_page)
 
     @app.get("/health")
     def health() -> dict[str, object]:

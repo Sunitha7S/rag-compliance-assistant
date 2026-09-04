@@ -418,6 +418,51 @@ def test_ingest_rejects_invalid_doc_id():
     assert response.status_code == 422
 
 
+# --- the browsable demo page ------------------------------------------------
+
+
+def test_demo_page_ships_as_package_data():
+    """Guards the packaging, not the markup.
+
+    ``pip install`` copies only what ``package-data`` declares. Without that
+    entry the container builds green and then 500s on every visit to ``/``,
+    which is exactly the path a recruiter opens first.
+    """
+    from rag_compliance.api import _demo_page
+
+    page = _demo_page()
+    assert page.lstrip().startswith("<!doctype html>")
+    assert "RAG Compliance Assistant" in page
+
+
+def test_demo_page_loads_nothing_from_the_network():
+    """The page must stay self-contained.
+
+    A CDN reference would make the demo fail closed behind a strict CSP or a
+    corporate proxy, and would add a third party to a page whose entire point
+    is that it is auditable.
+    """
+    from rag_compliance.api import _demo_page
+
+    page = _demo_page()
+    for scheme in ("src=\"http", "src='http", "href=\"http://", "@import"):
+        assert scheme not in page, f"external resource reference: {scheme}"
+    # Outbound links to the repository are fine; loaded subresources are not.
+    assert "<link" not in page
+
+
+def test_root_serves_html_and_drives_the_query_endpoint():
+    try:
+        client = _client()
+    except Exception as exc:  # noqa: BLE001 - optional dependency
+        print(f"    (skipped: {exc})")
+        return
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "/query" in response.text
+
+
 def run() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
