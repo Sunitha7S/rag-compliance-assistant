@@ -76,6 +76,42 @@ def parse_citation_indices(text: str, n_contexts: int) -> list[int]:
     return found
 
 
+_MARKER_RE = re.compile(r"(\s*)\[(\d+)\]")
+
+
+def renumber_citations(text: str, n_contexts: int) -> tuple[str, list[int]]:
+    """Rewrite citation markers so they index the citations the caller receives.
+
+    Both answerers cite by *retrieval position*: ``[3]`` means "the third passage
+    that came back from the retriever". The API does not return the retrieved
+    passages, it returns the deduplicated ``citations`` list — so a client that
+    reads ``[3]`` in the answer has nothing to resolve it against, and on a
+    three-citation answer the markers can read ``[3][4][5]`` beside a list
+    numbered ``[1][2][3]``. That silently breaks the one property this project
+    exists to guarantee: that every claim can be checked against its source.
+
+    So markers are renumbered to 1..len(citations), in order of first appearance,
+    and markers outside the supplied range are removed from the prose as well as
+    from the list — otherwise a hallucinated ``[7]`` stays visible in the answer
+    pointing at nothing.
+
+    Returns the rewritten text and the retrieval indices, in the order the
+    citations must be built.
+    """
+    indices = parse_citation_indices(text, n_contexts)
+    position = {index: rank for rank, index in enumerate(indices, start=1)}
+
+    def _rewrite(match: re.Match[str]) -> str:
+        leading, index = match.group(1), int(match.group(2))
+        if index in position:
+            return f"{leading}[{position[index]}]"
+        # Drop the whitespace that introduced it too, so removing a marker does
+        # not leave a double space mid-sentence.
+        return ""
+
+    return _MARKER_RE.sub(_rewrite, text), indices
+
+
 def _citations_for(
     indices: Sequence[int], contexts: Sequence[ScoredChunk]
 ) -> list[Citation]:
@@ -178,7 +214,7 @@ class ExtractiveAnswerer:
         picked.sort(key=lambda t: t[1])
 
         text = " ".join(f"{sentence} [{index}]" for _, index, sentence in picked)
-        indices = parse_citation_indices(text, len(contexts))
+        text, indices = renumber_citations(text, len(contexts))
         return Answer(
             question=question,
             text=text,
@@ -236,7 +272,7 @@ class ClaudeAnswerer:
                 abstained=True,
             )
 
-        indices = parse_citation_indices(text, len(contexts))
+        text, indices = renumber_citations(text, len(contexts))
         return Answer(
             question=question,
             text=text,

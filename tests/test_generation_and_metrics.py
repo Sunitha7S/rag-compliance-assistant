@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from rag_compliance.generation import (  # noqa: E402
     ExtractiveAnswerer,
     build_context_block,
     parse_citation_indices,
+    renumber_citations,
 )
 from rag_compliance.models import Chunk, ScoredChunk  # noqa: E402
 from rag_compliance.pipeline import RagPipeline  # noqa: E402
@@ -59,6 +61,34 @@ def test_parse_citation_indices_deduplicates():
 
 def test_parse_citation_indices_rejects_zero():
     assert parse_citation_indices("[0] is not valid", 3) == []
+
+
+def test_renumber_maps_markers_onto_the_returned_citations():
+    # Retrieval positions 3 and 5 become citations 1 and 2, because those are
+    # the only two the caller is handed.
+    text, indices = renumber_citations("Alpha [3] beta [5].", 5)
+    assert text == "Alpha [1] beta [2]."
+    assert indices == [3, 5]
+
+
+def test_renumber_reuses_one_number_for_a_repeated_source():
+    text, indices = renumber_citations("Alpha [2] beta [4] gamma [2].", 4)
+    assert text == "Alpha [1] beta [2] gamma [1]."
+    assert indices == [2, 4]
+
+
+def test_renumber_removes_hallucinated_markers_from_the_prose():
+    # Dropping [7] from the citation list but leaving it in the text would show
+    # the reader a marker that resolves to nothing.
+    text, indices = renumber_citations("Supported [2] and invented [7].", 3)
+    assert text == "Supported [1] and invented."
+    assert indices == [2]
+
+
+def test_extractive_markers_are_exactly_one_to_len_citations():
+    answer = ExtractiveAnswerer().answer("How many hours to notify a breach?", _contexts())
+    markers = sorted({int(m) for m in re.findall(r"\[(\d+)\]", answer.text)})
+    assert markers == list(range(1, len(answer.citations) + 1))
 
 
 def test_context_block_is_numbered_from_one():
