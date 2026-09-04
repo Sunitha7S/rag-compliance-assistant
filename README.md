@@ -3,21 +3,36 @@
 **Grounded question answering over EU regulatory text (GDPR, AI Act), in English and German.**
 Every answer cites the article it came from — or the system refuses to answer.
 
+[![Live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://rag-compliance-assistant-dnz2.onrender.com)
 [![CI](https://github.com/Sunitha7S/rag-compliance-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/Sunitha7S/rag-compliance-assistant/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
-![Tests](https://img.shields.io/badge/tests-87%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-102%20passing-brightgreen)
 ![Ruff](https://img.shields.io/badge/lint-ruff%20clean-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-<!-- DEPLOY STEP: replace this comment block with the two lines below, filling in
-     the real Render URL. Nothing else in the README needs to change.
+## ▶ [Try it live](https://rag-compliance-assistant-dnz2.onrender.com)
 
-**▶ [Try it live](https://rag-compliance-assistant.onrender.com)** — ask a question in the browser, no setup.
-*Hosted on Render's free plan: it sleeps after 15 minutes idle, so the first request can take about a minute to wake.*
+Ask a question in the browser — no setup, no API key.
+*Free Render instance: it sleeps after 15 minutes idle, so the first request takes about a minute to wake.*
+
+<!-- Capture per docs/demo-assets.md, then delete this comment.
+![The demo answering a GDPR question, with the passage behind every citation](docs/images/demo.png)
 -->
 
-The root path serves a browsable demo — example questions in English and German,
-the answer, and the passage behind every citation. The API underneath:
+**At a glance**
+
+- **Retrieval is measured, not asserted** — 20-question bilingual golden set, ablation across BM25 / dense / hybrid, paired bootstrap, and a regression gate that fails CI on drift.
+- **It refuses rather than guesses** — an answer with no valid citation is marked `abstained` by construction; abstention is scored on questions the corpus cannot answer.
+- **It ships** — multi-stage non-root image, health/readiness split, rate limiting, security headers, deployed and reachable at the link above.
+- **102 tests**, and the retrieval core passes with nothing installed but the standard library — CI proves it by uninstalling everything.
+
+And when the corpus cannot support an answer:
+
+<!-- Capture per docs/demo-assets.md, then delete this comment.
+![An out-of-corpus question returning an abstention with no citations](docs/images/abstain.png)
+-->
+
+The API underneath:
 
 ```bash
 curl -X POST $HOST/query -H 'content-type: application/json' \
@@ -31,8 +46,9 @@ curl -X POST $HOST/query -H 'content-type: application/json' \
   "latency_ms": 4.1, "request_id": "a3f9c1d20b74" }
 ```
 
-Ask it something the corpus does not cover and it returns
-`"abstained": true` with no citations, rather than a plausible guess.
+Citation markers are renumbered to index the `citations` array, so `[1]` in the
+prose always resolves to `citations[0]` — and a marker the retriever cannot
+support is stripped from the text rather than left pointing at nothing.
 
 ---
 
@@ -157,7 +173,9 @@ unfalsifiable.
 
 **Abstention is measured, not assumed.** Two golden questions are answerable from
 neither document. Answers carrying no valid citation are marked `abstained` by
-construction, and hallucinated citation indices are dropped rather than kept.
+construction, and a citation index the retriever cannot support is dropped from
+the citation list *and* from the prose — a marker left pointing at nothing is a
+different kind of hallucination, not a cosmetic defect.
 
 **A fallback that lies is worse than a crash.** If the embedding provider fails
 to load, the substitution is logged, recorded in `fallback_reason`, and exposed
@@ -172,7 +190,8 @@ must never be published under a dense label.
 |---|---|
 | Durability | SQLite document store; survives restart, verified in CI by restarting the container |
 | Request limits | 413 above `MAX_REQUEST_BYTES`, enforced in raw ASGI so the body is counted, not consumed |
-| Rate limiting | per-client token bucket in a bounded LRU; 429 + `Retry-After` |
+| Rate limiting | per-source token bucket in a bounded LRU; 429 + `Retry-After`. Behind a proxy the source is the balancer unless `TRUSTED_PROXY_HOPS` is set — read from the *right* of `X-Forwarded-For`, because the left of it is whatever the caller typed |
+| Response headers | `nosniff`, `DENY`, `no-referrer`, and a CSP whose hashes are derived from the demo page at startup, so it needs no `unsafe-inline` |
 | Config safety | validated at startup — a bad value exits with reasons, not a broken first request |
 | Health | `/health` (liveness, secrets redacted) vs `/ready` (503 while the index is empty) |
 | Observability | `x-request-id` on every response and log line |
@@ -183,20 +202,22 @@ must never be published under a dense label.
 Deployment: [`render.yaml`](render.yaml) blueprint (free tier, Frankfurt) ·
 [`fly.toml`](fly.toml) · guide in [`docs/deployment.md`](docs/deployment.md)
 
-**Deployed on Render's free plan, which has no persistent disk.** The corpus is
-baked into the image and re-ingested at startup, so the demo is always fully
-functional; documents added through `/ingest` live only for that container's
-lifetime. Pointing `DB_PATH` at a mounted volume makes them durable with no code
-change — which is what the compose stack runs and what the CI restart probe
-verifies. Free instances also sleep after 15 minutes idle and take about a
-minute to wake, and the 512 MB limit means the live demo runs the **lexical**
-embedder; the benchmark above is a local run with the real model. Render was
-chosen over Hugging Face Spaces, Fly, Railway, Koyeb and Cloud Run because it is
-the only one of them still free without a credit card — the comparison is in
+**The free plan has no persistent disk.** The corpus is baked into the image and
+re-ingested at startup, so the demo always comes back fully functional; only
+documents added through `/ingest` are lost on restart. Pointing `DB_PATH` at a
+mounted volume makes them durable with no code change — which is what the compose
+stack runs and what the CI restart probe verifies. Render was chosen over Hugging
+Face Spaces, Fly, Railway, Koyeb and Cloud Run because it is the only one of them
+still free without a credit card; the comparison is in
 [`docs/deployment.md`](docs/deployment.md#choosing-the-platform).
 
 ## What this does not do
 
+- **The live demo is lexical, not semantic.** The 512 MB free instance cannot hold
+  the multilingual model the benchmark above was measured with, so the hosted
+  demo runs the hashing embedder and abstains on cross-lingual questions. The
+  numbers in this README come from a local run with the real model; `/health`
+  always reports which embedder is actually serving.
 - **No answer-correctness metric.** Grounding proves citations point at retrieved
   passages, not that the answer is right — that needs a judge with measured
   inter-rater agreement.
@@ -219,7 +240,8 @@ the only one of them still free without a credit card — the comparison is in
 | `DB_PATH` | `data/chunks.db` | durable storage — **mount as a volume** |
 | `QDRANT_URL` | unset | unset → in-process exact search |
 | `ANTHROPIC_API_KEY` | unset | unset → deterministic extractive answerer |
-| `RATE_LIMIT_ENABLED` | `true` | per-client token bucket |
+| `RATE_LIMIT_ENABLED` | `true` | per-source token bucket |
+| `TRUSTED_PROXY_HOPS` | `0` | proxies in front of the service; `0` ignores `X-Forwarded-For` |
 
 Full list in [`.env.example`](.env.example).
 
@@ -235,11 +257,11 @@ src/rag_compliance/
   retrieval.py    hybrid retrieval and RRF fusion
   generation.py   extractive + LLM answerers, citation enforcement
   pipeline.py     ingestion → retrieval → answering
-  api.py          FastAPI surface        security.py  limits
+  api.py          FastAPI surface        security.py  limits + headers
   serve.py        ASGI entry point       config.py    settings + validation
   static/         index.html — the browsable demo, no build step, no CDN
 eval/             golden_set · metrics · run_eval · plot_results · baseline.json
-tests/            87 tests, runnable with or without pytest
+tests/            102 tests, runnable with or without pytest
 docs/             architecture · evaluation · deployment · demo-assets
 ```
 
