@@ -225,7 +225,7 @@ src/rag_compliance/
   docstore.py     SQLite — the source of truth
   store.py        vector index: in-memory exact, or Qdrant
   retrieval.py    hybrid retrieval and RRF fusion
-  generation.py   extractive + Claude answerers, citation enforcement
+  generation.py   extractive + LLM answerers, citation enforcement
   pipeline.py     ingestion → retrieval → answering
   api.py          FastAPI surface        security.py  limits
   serve.py        ASGI entry point       config.py    settings + validation
