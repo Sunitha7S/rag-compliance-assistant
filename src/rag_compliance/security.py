@@ -1,15 +1,21 @@
-"""Request-size limiting and rate limiting.
+"""Response hardening, request-size limiting and rate limiting.
 
-Both exist because this service can be configured to call a paid LLM API. An
-unauthenticated, unlimited endpoint in front of a metered backend is a billing
+The limits exist because this service can be configured to call a paid LLM API.
+An unauthenticated, unlimited endpoint in front of a metered backend is a billing
 incident waiting to happen, and an unbounded request body is an OOM waiting to
 happen. Safe defaults are on; they are relaxed by configuration, not by
 forgetting to add them.
+
+The response headers exist because the service now serves HTML as well as JSON,
+and a document response is a different threat surface from an API response.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import logging
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -19,6 +25,97 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
+
+# An API response should be able to load, frame and reach absolutely nothing.
+API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+_INLINE_STYLE_RE = re.compile(r"<style[^>]*>(.*?)</style>", re.DOTALL | re.IGNORECASE)
+_INLINE_SCRIPT_RE = re.compile(
+    r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.DOTALL | re.IGNORECASE
+)
+
+
+def _sha256_source(body: str) -> str:
+    digest = hashlib.sha256(body.encode("utf-8")).digest()
+    return f"'sha256-{base64.b64encode(digest).decode('ascii')}'"
+
+
+def html_csp_for(page: str) -> str:
+    """Build a Content-Security-Policy that permits exactly this page's own code.
+
+    The demo page carries its CSS and JS inline, which normally forces
+    ``'unsafe-inline'`` — a policy that permits every injected script as well as
+    the intended one, i.e. no policy at all. Hashing the inline blocks instead
+    keeps the page a single self-contained file *and* keeps the policy strict:
+    anything the browser did not receive from this file is refused.
+
+    The hashes are derived from the page at startup rather than pasted into a
+    constant, so editing the markup cannot silently leave a stale hash behind and
+    break the demo in production while every test still passes.
+    """
+    sources = [_sha256_source(body) for body in _INLINE_SCRIPT_RE.findall(page)]
+    styles = [_sha256_source(body) for body in _INLINE_STYLE_RE.findall(page)]
+    return "; ".join(
+        [
+            "default-src 'none'",
+            "script-src " + " ".join(sources) if sources else "script-src 'none'",
+            "style-src " + " ".join(styles) if styles else "style-src 'none'",
+            # The page calls POST /query on its own origin and nothing else.
+            "connect-src 'self'",
+            "img-src 'none'",
+            "frame-ancestors 'none'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ]
+    )
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Attach hardening headers to every response.
+
+    Outermost in the stack on purpose: a 413 from the body limiter and a 429 from
+    the rate limiter are responses too, and headers that only appear on the happy
+    path are not a security control.
+
+    The policy is chosen by content type rather than by route, so a JSON response
+    gets the locked-down API policy and the demo page gets the hashed one without
+    either having to know the other exists.
+
+    ``exempt_paths`` covers FastAPI's interactive docs. Swagger UI is third-party
+    and loads its assets from a CDN, so it cannot run under either policy. The
+    honest options are to weaken the policy for every response or to exempt the
+    two documentation routes and say so; this does the latter.
+    """
+
+    def __init__(
+        self,
+        app,
+        api_csp: str = API_CSP,
+        html_csp: str | None = None,
+        exempt_paths: frozenset[str] = frozenset({"/docs", "/redoc"}),
+    ) -> None:
+        super().__init__(app)
+        self.api_csp = api_csp
+        self.html_csp = html_csp
+        self.exempt_paths = exempt_paths
+
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        # no-referrer rather than the browser default: a question typed into the
+        # demo can end up in a URL, and this service has no reason to leak where
+        # a visitor came from to anywhere.
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+
+        if request.url.path in self.exempt_paths:
+            return response
+
+        is_html = response.headers.get("content-type", "").startswith("text/html")
+        policy = self.html_csp if (is_html and self.html_csp) else self.api_csp
+        response.headers.setdefault("Content-Security-Policy", policy)
+        return response
 
 
 class _BodyTooLarge(Exception):

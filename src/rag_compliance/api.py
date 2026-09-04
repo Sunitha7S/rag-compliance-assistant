@@ -30,7 +30,12 @@ from pydantic import BaseModel, Field
 
 from .config import Settings
 from .pipeline import RagPipeline
-from .security import BodySizeLimitMiddleware, RateLimitMiddleware
+from .security import (
+    BodySizeLimitMiddleware,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+    html_csp_for,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +100,11 @@ def create_app(settings: Settings | None = None, pipeline: RagPipeline | None = 
     app.state.pipeline = pipeline or RagPipeline(settings)
     app.state.settings = settings
 
+    # Read once, not per request: the page never changes for the life of the
+    # process, and a 0.1-CPU free instance should not re-read it on every hit.
+    # Loaded here rather than beside its route because the CSP is derived from it.
+    demo_page = _demo_page()
+
     # Order matters: size limiting runs before rate limiting so an oversized body
     # is rejected without spending a token from the caller's bucket.
     if settings.rate_limit_enabled:
@@ -124,9 +134,9 @@ def create_app(settings: Settings | None = None, pipeline: RagPipeline | None = 
         response.headers["x-request-id"] = request_id
         return response
 
-    # Read once, not per request: the page never changes for the life of the
-    # process, and a 0.1-CPU free instance should not re-read it on every hit.
-    demo_page = _demo_page()
+    # Added last, so it wraps everything above: a 413 from the body limiter and a
+    # 429 from the rate limiter must carry the same headers as a 200.
+    app.add_middleware(SecurityHeadersMiddleware, html_csp=html_csp_for(demo_page))
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index() -> HTMLResponse:

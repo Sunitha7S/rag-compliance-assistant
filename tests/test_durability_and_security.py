@@ -418,6 +418,103 @@ def test_ingest_rejects_invalid_doc_id():
     assert response.status_code == 422
 
 
+# --- response hardening -----------------------------------------------------
+
+
+def test_csp_hashes_the_pages_own_inline_code():
+    from rag_compliance.security import html_csp_for
+
+    policy = html_csp_for("<style>body{color:red}</style><script>var a=1;</script>")
+    # sha256 of the exact block bodies, base64-encoded.
+    assert "script-src 'sha256-" in policy
+    assert "style-src 'sha256-" in policy
+    # The whole point is avoiding this.
+    assert "unsafe-inline" not in policy
+    assert "default-src 'none'" in policy
+
+
+def test_csp_hash_changes_when_the_page_changes():
+    """A stale hardcoded hash would break the demo in production only."""
+    from rag_compliance.security import html_csp_for
+
+    assert html_csp_for("<script>var a=1;</script>") != html_csp_for("<script>var a=2;</script>")
+
+
+def test_csp_denies_everything_when_the_page_has_no_inline_code():
+    from rag_compliance.security import html_csp_for
+
+    policy = html_csp_for("<p>nothing to run</p>")
+    assert "script-src 'none'" in policy
+    assert "style-src 'none'" in policy
+
+
+def test_hardening_headers_are_on_every_response():
+    try:
+        client = _client()
+    except Exception as exc:  # noqa: BLE001 - optional dependency
+        print(f"    (skipped: {exc})")
+        return
+    for path in ("/", "/health", "/ready"):
+        headers = client.get(path).headers
+        assert headers["x-content-type-options"] == "nosniff", path
+        assert headers["x-frame-options"] == "DENY", path
+        assert headers["referrer-policy"] == "no-referrer", path
+        assert "content-security-policy" in headers, path
+
+
+def test_the_demo_page_runs_under_its_own_hashed_policy():
+    try:
+        client = _client()
+    except Exception as exc:  # noqa: BLE001 - optional dependency
+        print(f"    (skipped: {exc})")
+        return
+    from rag_compliance.api import _demo_page
+    from rag_compliance.security import html_csp_for
+
+    policy = client.get("/").headers["content-security-policy"]
+    # If these ever diverge the browser silently refuses to run the page.
+    assert policy == html_csp_for(_demo_page())
+    assert "connect-src 'self'" in policy
+
+
+def test_json_responses_get_the_locked_down_policy():
+    try:
+        client = _client()
+    except Exception as exc:  # noqa: BLE001 - optional dependency
+        print(f"    (skipped: {exc})")
+        return
+    from rag_compliance.security import API_CSP
+
+    assert client.get("/health").headers["content-security-policy"] == API_CSP
+
+
+def test_hardening_headers_survive_an_error_response():
+    """Headers only present on the happy path are not a security control."""
+    try:
+        client = _client()
+    except Exception as exc:  # noqa: BLE001 - optional dependency
+        print(f"    (skipped: {exc})")
+        return
+    response = client.post("/ingest", json={"doc_id": "x", "text": "y" * 5000})
+    assert response.status_code in (413, 422)
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "content-security-policy" in response.headers
+
+
+def test_swagger_is_exempt_from_the_policy():
+    """Swagger UI is third-party and CDN-hosted; the exemption is deliberate."""
+    try:
+        client = _client()
+    except Exception as exc:  # noqa: BLE001 - optional dependency
+        print(f"    (skipped: {exc})")
+        return
+    response = client.get("/docs")
+    assert response.status_code == 200
+    assert "content-security-policy" not in response.headers
+    # The generic hardening headers still apply.
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
 # --- the browsable demo page ------------------------------------------------
 
 
