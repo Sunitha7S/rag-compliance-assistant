@@ -113,6 +113,7 @@ def create_app(settings: Settings | None = None, pipeline: RagPipeline | None = 
             requests=settings.rate_limit_requests,
             window_s=settings.rate_limit_window_s,
             burst=settings.rate_limit_burst,
+            trusted_proxy_hops=settings.trusted_proxy_hops,
         )
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)
 

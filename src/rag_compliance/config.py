@@ -88,6 +88,12 @@ class Settings:
     rate_limit_window_s: float = 60.0
     rate_limit_burst: int = 10
     rate_limit_enabled: bool = True
+    # How many proxies stand in front of this service. 0 keys the rate limiter on
+    # the peer address, which behind a load balancer is the balancer itself, so
+    # the limit protects the instance but is not per-client. Raising it reads
+    # X-Forwarded-For from the right; setting it higher than the real chain reads
+    # attacker-supplied entries, so it must be measured, not guessed.
+    trusted_proxy_hops: int = 0
     cors_allow_origins: str = ""
 
     log_level: str = "INFO"
@@ -126,6 +132,7 @@ class Settings:
             rate_limit_window_s=_env_float("RATE_LIMIT_WINDOW_S", cls.rate_limit_window_s),
             rate_limit_burst=_env_int("RATE_LIMIT_BURST", cls.rate_limit_burst),
             rate_limit_enabled=_env_bool("RATE_LIMIT_ENABLED", cls.rate_limit_enabled),
+            trusted_proxy_hops=_env_int("TRUSTED_PROXY_HOPS", cls.trusted_proxy_hops),
             cors_allow_origins=os.environ.get("CORS_ALLOW_ORIGINS", cls.cors_allow_origins),
             log_level=os.environ.get("LOG_LEVEL", cls.log_level).upper(),
         )
@@ -164,6 +171,8 @@ class Settings:
                 errors.append("RATE_LIMIT_REQUESTS must be positive")
             if self.rate_limit_window_s <= 0:
                 errors.append("RATE_LIMIT_WINDOW_S must be positive")
+        if self.trusted_proxy_hops < 0:
+            errors.append("TRUSTED_PROXY_HOPS must not be negative")
 
         if self.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
             errors.append(f"LOG_LEVEL invalid: {self.log_level!r}")

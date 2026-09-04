@@ -226,11 +226,27 @@ class TokenBucket:
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Per-client token-bucket rate limiting.
+    """Token-bucket rate limiting, keyed by the most trustworthy caller address.
 
-    Clients are keyed by source address. ``X-Forwarded-For`` is honoured only
-    when ``trust_forwarded_for`` is set, because behind no proxy that header is
-    attacker-controlled and would let anyone mint unlimited identities.
+    Behind no proxy the peer address is the caller. Behind one, the peer address
+    is the *proxy*, so every visitor shares a bucket and the limit stops being
+    per-client — which is why ``X-Forwarded-For`` exists and why reading it
+    correctly matters.
+
+    ``X-Forwarded-For`` is a list that each hop **appends** to, so the entries on
+    the left are the ones the client supplied and the entries on the right are
+    the ones proxies observed. Reading the leftmost entry — the obvious
+    implementation, and the one this class used to have — means keying on a value
+    the caller chose, so anyone can mint a fresh bucket per request and the limit
+    is not a limit at all.
+
+    So the key is counted from the **right**: ``trusted_proxy_hops`` says how many
+    proxies actually stand in front of this service, and entry ``-hops`` is the
+    address the outermost trusted proxy saw. Zero — the default — ignores the
+    header entirely and uses the peer address, which is always safe and merely
+    coarse. Setting it too high is the dangerous direction: it reaches back into
+    the attacker-controlled part of the list. Do not set it without measuring the
+    real chain length; ``docs/deployment.md`` explains how.
 
     Buckets are held in a bounded LRU map: an unbounded dict keyed by client
     address is itself a memory-exhaustion vector.
@@ -244,23 +260,41 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         burst: int,
         exempt_paths: frozenset[str] = frozenset({"/health", "/ready", "/docs", "/openapi.json"}),
         max_clients: int = 10_000,
-        trust_forwarded_for: bool = False,
+        trusted_proxy_hops: int = 0,
     ) -> None:
         super().__init__(app)
         self.refill_rate = requests / window_s if window_s > 0 else 0.0
         self.capacity = float(max(burst, 1))
         self.exempt_paths = exempt_paths
         self.max_clients = max_clients
-        self.trust_forwarded_for = trust_forwarded_for
+        self.trusted_proxy_hops = max(0, trusted_proxy_hops)
         self._buckets: OrderedDict[str, TokenBucket] = OrderedDict()
         self._lock = threading.Lock()
 
     def _client_key(self, request: Request) -> str:
-        if self.trust_forwarded_for:
-            forwarded = request.headers.get("x-forwarded-for")
-            if forwarded:
-                return forwarded.split(",")[0].strip()
-        return request.client.host if request.client else "unknown"
+        peer = request.client.host if request.client else "unknown"
+        hops = self.trusted_proxy_hops
+        if not hops:
+            return peer
+
+        forwarded = request.headers.get("x-forwarded-for")
+        if not forwarded:
+            return peer
+
+        parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+        if len(parts) < hops:
+            # The header is shorter than the chain we were told to expect, so the
+            # request did not arrive the way this service is configured for.
+            # Falling back to the peer address is coarse; trusting a short header
+            # would mean reading a value the caller wrote.
+            logger.warning(
+                "x-forwarded-for has %d entries, fewer than the %d configured hops; "
+                "keying on the peer address instead",
+                len(parts),
+                hops,
+            )
+            return peer
+        return parts[-hops]
 
     def _allow(self, key: str) -> tuple[bool, float]:
         now = time.monotonic()

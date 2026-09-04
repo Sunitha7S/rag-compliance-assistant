@@ -418,6 +418,65 @@ def test_ingest_rejects_invalid_doc_id():
     assert response.status_code == 422
 
 
+# --- who the rate limiter thinks you are ------------------------------------
+
+
+def _key_for(forwarded: str | None, hops: int, peer: str = "10.0.0.1") -> str:
+    """Drive ``_client_key`` without standing up an HTTP stack."""
+    from rag_compliance.security import RateLimitMiddleware
+
+    middleware = RateLimitMiddleware(
+        app=None, requests=60, window_s=60.0, burst=10, trusted_proxy_hops=hops
+    )
+
+    class _Req:
+        def __init__(self) -> None:
+            self.headers = {} if forwarded is None else {"x-forwarded-for": forwarded}
+            self.client = type("C", (), {"host": peer})()
+
+    return middleware._client_key(_Req())
+
+
+def test_default_ignores_forwarded_for_entirely():
+    # Behind no proxy the header is attacker-controlled and must not be read.
+    assert _key_for("1.2.3.4", hops=0) == "10.0.0.1"
+
+
+def test_one_hop_reads_the_address_the_proxy_observed():
+    assert _key_for("203.0.113.9", hops=1) == "203.0.113.9"
+
+
+def test_forged_prefix_cannot_mint_a_bucket():
+    """The bug this indexing exists to prevent.
+
+    A caller who sends their own X-Forwarded-For gets it *prepended* to what the
+    proxy appends. Reading the leftmost entry would key on the forged value, so
+    every request could claim a fresh bucket and the limit would be decorative.
+    """
+    assert _key_for("evil-forged-value, 203.0.113.9", hops=1) == "203.0.113.9"
+
+
+def test_two_hops_reaches_past_the_inner_proxy():
+    assert _key_for("203.0.113.9, 172.16.0.1", hops=2) == "203.0.113.9"
+    # ...and a forged entry still cannot reach the key.
+    assert _key_for("forged, 203.0.113.9, 172.16.0.1", hops=2) == "203.0.113.9"
+
+
+def test_short_header_falls_back_to_the_peer_rather_than_trusting_it():
+    # Configured for two proxies, only one entry present: the request did not
+    # arrive the way this service is configured for.
+    assert _key_for("1.2.3.4", hops=2) == "10.0.0.1"
+
+
+def test_missing_header_falls_back_to_the_peer():
+    assert _key_for(None, hops=1) == "10.0.0.1"
+
+
+def test_negative_hops_is_a_configuration_error():
+    errors = Settings(trusted_proxy_hops=-1).validate()
+    assert any("TRUSTED_PROXY_HOPS" in e for e in errors)
+
+
 # --- response hardening -----------------------------------------------------
 
 

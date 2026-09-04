@@ -175,9 +175,47 @@ Memory: ~250 MB with `hashing`, ~700 MB with `local` on CPU. [`fly.toml`](../fly
 is a working config for this; it is kept because it is the shape a durable
 deployment takes, not because Fly is free — Fly requires a card.
 
-**Behind a proxy** — set `trust_forwarded_for=True` on `RateLimitMiddleware`
-only when a proxy you control actually sets `X-Forwarded-For`. Otherwise the
-header is attacker-controlled and lets anyone mint unlimited identities.
+**Behind a proxy** — see *Who the rate limiter thinks you are* below.
+
+## Who the rate limiter thinks you are
+
+With no proxy, the peer address is the caller and `TRUSTED_PROXY_HOPS=0` (the
+default) is correct. Behind a load balancer the peer address is the *balancer*,
+so every visitor shares one bucket: the limit still protects the instance and
+the metered API behind it, but it is no longer per-client.
+
+`X-Forwarded-For` is a list that each hop **appends** to. Entries on the left are
+what the caller sent; entries on the right are what proxies actually observed:
+
+```
+X-Forwarded-For: <anything the caller typed>, <what proxy 1 saw>, <what proxy 2 saw>
+                  \___ attacker-controlled ___/ \______ trustworthy _______________/
+```
+
+So the key is counted from the right. `TRUSTED_PROXY_HOPS=1` uses the last entry,
+`=2` the second-to-last, and so on. **Setting it higher than the real chain is
+the dangerous direction** — it reaches into the part of the list the caller
+wrote, and anyone can then mint a fresh bucket per request. Reading the *leftmost*
+entry, the obvious implementation, is that bug by default.
+
+### Measuring the hop count before setting it
+
+Do not guess it from a vendor's marketing page. On the platform in question:
+
+```bash
+curl -s $HOST/health -H 'x-forwarded-for: PROBE'    # a value you can recognise
+```
+
+then read the access log for the arriving header. The number of entries **after**
+`PROBE` is the real hop count. Repeat from a second network before trusting it —
+some platforms route through a different number of layers per region.
+
+**On this deployment it stays 0.** Render does not document its forwarding chain
+depth on any of its networking pages, and a burst test against the live service
+returned more successes than a single bucket allows, which is consistent with
+several balancer addresses. Rather than guess a number whose failure mode is a
+silently bypassable limit, the header is ignored and the README says plainly that
+the limit is per source rather than per client.
 
 ## Scaling
 
