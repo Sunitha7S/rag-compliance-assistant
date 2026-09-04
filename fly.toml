@@ -1,10 +1,14 @@
-# Fly.io deployment.
+# Fly.io deployment — the durable configuration, NOT the free one.
 #
-# Chosen over Render/Railway for three reasons that matter to this project:
-#   1. a real persistent volume on the free-ish tier, which /ingest durability
-#      requires — Render's free web services have ephemeral disk only;
-#   2. scale-to-zero with fast wake, so an idle demo costs almost nothing;
-#   3. a stable *.fly.dev URL that can go straight in the README.
+# The live demo runs on Render (see render.yaml): Fly requires a credit card on
+# file for every organisation and bills per second with no free allowance, so it
+# fails the "completely free" constraint. This file is kept because it is the
+# config a deployment with real persistence takes, and the difference is worth
+# reading next to render.yaml:
+#   1. a real persistent volume, which /ingest durability requires — Render's
+#      free web services have ephemeral disk only;
+#   2. scale-to-zero with ~1s wake from suspend, versus Render's ~60s cold start;
+#   3. a stable *.fly.dev URL.
 #
 # Deploy:
 #   fly launch --no-deploy --copy-config

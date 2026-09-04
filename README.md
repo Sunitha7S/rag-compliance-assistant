@@ -5,15 +5,19 @@ Every answer cites the article it came from — or the system refuses to answer.
 
 [![CI](https://github.com/Sunitha7S/rag-compliance-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/Sunitha7S/rag-compliance-assistant/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
-![Tests](https://img.shields.io/badge/tests-80%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-87%20passing-brightgreen)
 ![Ruff](https://img.shields.io/badge/lint-ruff%20clean-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-<!-- After deploying, replace this line with the live URL:
-     **[Live demo](https://rag-compliance-assistant.onrender.com/docs)** ·
-     first request after idle waits a few seconds (free tier cold start)
-     And add the demo GIF — see docs/demo-assets.md
-     ![demo](docs/images/demo.gif) -->
+<!-- DEPLOY STEP: replace this comment block with the two lines below, filling in
+     the real Render URL. Nothing else in the README needs to change.
+
+**▶ [Try it live](https://rag-compliance-assistant.onrender.com)** — ask a question in the browser, no setup.
+*Hosted on Render's free plan: it sleeps after 15 minutes idle, so the first request can take about a minute to wake.*
+-->
+
+The root path serves a browsable demo — example questions in English and German,
+the answer, and the passage behind every citation. The API underneath:
 
 ```bash
 curl -X POST $HOST/query -H 'content-type: application/json' \
@@ -173,7 +177,8 @@ must never be published under a dense label.
 | Health | `/health` (liveness, secrets redacted) vs `/ready` (503 while the index is empty) |
 | Observability | `x-request-id` on every response and log line |
 | Container | multi-stage, non-root uid 10001, healthcheck, `/app/state` volume |
-| CI | 3 jobs — tests on 3.11/3.12, retrieval regression gate, Docker build + 413 + restart-durability probe |
+| Demo page | served from `/` as package data — no build step, no CDN, no external subresource |
+| CI | 4 jobs — tests on 3.11/3.12, retrieval regression gate, Docker build + root-path + 413 + restart-durability probe, compose stack against Qdrant |
 
 Deployment: [`render.yaml`](render.yaml) blueprint (free tier, Frankfurt) ·
 [`fly.toml`](fly.toml) · guide in [`docs/deployment.md`](docs/deployment.md)
@@ -183,9 +188,12 @@ baked into the image and re-ingested at startup, so the demo is always fully
 functional; documents added through `/ingest` live only for that container's
 lifetime. Pointing `DB_PATH` at a mounted volume makes them durable with no code
 change — which is what the compose stack runs and what the CI restart probe
-verifies. Free instances also sleep when idle, so the first request may wait a
-few seconds, and the 512 MB limit means the live demo runs the **lexical**
-embedder; the benchmark above is a local run with the real model.
+verifies. Free instances also sleep after 15 minutes idle and take about a
+minute to wake, and the 512 MB limit means the live demo runs the **lexical**
+embedder; the benchmark above is a local run with the real model. Render was
+chosen over Hugging Face Spaces, Fly, Railway, Koyeb and Cloud Run because it is
+the only one of them still free without a credit card — the comparison is in
+[`docs/deployment.md`](docs/deployment.md#choosing-the-platform).
 
 ## What this does not do
 
@@ -229,8 +237,9 @@ src/rag_compliance/
   pipeline.py     ingestion → retrieval → answering
   api.py          FastAPI surface        security.py  limits
   serve.py        ASGI entry point       config.py    settings + validation
+  static/         index.html — the browsable demo, no build step, no CDN
 eval/             golden_set · metrics · run_eval · plot_results · baseline.json
-tests/            80 tests, runnable with or without pytest
+tests/            87 tests, runnable with or without pytest
 docs/             architecture · evaluation · deployment · demo-assets
 ```
 

@@ -34,6 +34,30 @@ that is the difference between a one-second and a one-minute start.
 They are deliberately distinct: an instance with an empty index is alive but
 would abstain on every question, so it must not receive traffic.
 
+`/` serves a self-contained demo page that calls `/query` from the browser. It
+is package data (`src/rag_compliance/static/index.html`), read once at startup —
+no build step, no CDN, no external subresource, which keeps it working behind a
+strict CSP. It is declared in `[tool.setuptools.package-data]`; without that
+entry the image builds green and then 500s on `/`, so the Docker CI job asserts
+the root path returns HTML.
+
+## Choosing the platform
+
+Verified September 2026, for the constraint "completely free, no payment method".
+
+| Platform | Free for this app? | Why |
+|---|---|---|
+| **Render** | **Yes — chosen** | Free web-service plan (0.1 CPU / 512 MB), Docker runtime, blueprint-as-code, Frankfurt region, no card required. |
+| Hugging Face Spaces | No | Only *Static* Spaces are free. Gradio and Docker Spaces "require a paid plan to create" (PRO for personal accounts). |
+| Railway | No | The free plan is a 30-day $5 trial, then $1/month. Also caps at 0.5 GB RAM per service. |
+| Fly.io | No | "All organizations require a credit card on file." Usage is billed per second with no free allowance. |
+| Koyeb | No | The free web-service tier was withdrawn; the entry paid plan starts at $10 of included usage. |
+| Google Cloud Run | No | Generous always-free quota, but a billing account with a card is mandatory to enable the API. |
+| Vercel / Netlify | No | No long-lived ASGI process; the startup-ingest model does not fit serverless invocations. |
+
+Render's costs are its 15-minute idle spin-down and its lack of a persistent
+disk — both documented below, and neither one changes the code.
+
 ## Docker
 
 ```bash
@@ -125,9 +149,14 @@ demonstrates and what the CI restart probe verifies.
 
 ### Cold starts
 
-Free services spin down when idle, so the first request after a period of
-inactivity waits for a cold start (a few seconds). `healthCheckPath` is `/ready`
-rather than `/health`, so Render only routes traffic once the index is populated.
+Render spins a free web service down after **15 minutes without inbound
+traffic**, and spinning back up "takes about one minute" — not the few seconds an
+earlier version of this file claimed. The demo page says so in the browser rather
+than looking hung. `healthCheckPath` is `/ready` rather than `/health`, so Render
+only routes traffic once the index is populated.
+
+A workspace also gets 750 free instance-hours per calendar month. A single
+service that sleeps when idle cannot exhaust them; two always-on ones would.
 
 ### Memory
 
@@ -139,9 +168,12 @@ the README says so.
 
 ## Platform notes
 
-**Fly.io / Render / Railway** — needs a persistent volume mounted at
-`/app/state`. Set `EMBEDDING_PROVIDER`, `EMBEDDING_STRICT=true`, and the API
-keys as secrets. Memory: ~250 MB with `hashing`, ~700 MB with `local` on CPU.
+**Any host with volumes (Fly.io, paid Render, Railway)** — mount a volume at
+`/app/state` and point `DB_PATH` at it to make `/ingest` durable. Set
+`EMBEDDING_PROVIDER`, `EMBEDDING_STRICT=true`, and the API keys as secrets.
+Memory: ~250 MB with `hashing`, ~700 MB with `local` on CPU. [`fly.toml`](../fly.toml)
+is a working config for this; it is kept because it is the shape a durable
+deployment takes, not because Fly is free — Fly requires a card.
 
 **Behind a proxy** — set `trust_forwarded_for=True` on `RateLimitMiddleware`
 only when a proxy you control actually sets `X-Forwarded-For`. Otherwise the
