@@ -582,7 +582,7 @@ def test_demo_page_ships_as_package_data():
 
     ``pip install`` copies only what ``package-data`` declares. Without that
     entry the container builds green and then 500s on every visit to ``/``,
-    which is exactly the path a recruiter opens first.
+    which is exactly the path a first-time visitor opens.
     """
     from rag_compliance.api import _demo_page
 
