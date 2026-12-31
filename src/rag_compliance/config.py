@@ -78,7 +78,7 @@ class Settings:
 
     # generation
     anthropic_api_key: str | None = None
-    anthropic_model: str = "claude-sonnet-5"
+    anthropic_model: str = "claude-sonnet-5-6"
 
     # security limits
     max_request_bytes: int = 1_048_576  # 1 MiB
