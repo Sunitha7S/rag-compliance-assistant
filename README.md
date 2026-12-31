@@ -150,7 +150,7 @@ graph LR
 Four detailed diagrams — components, request flow, retrieval, evaluation gate —
 in [`docs/architecture.md`](docs/architecture.md).
 
-### Decisions worth defending in an interview
+### Design decisions
 
 **Vectors are a derived index, never a source of truth.** Chunks live in SQLite;
 BM25 and the vector store are rebuilt from it at startup. That is what makes
@@ -262,7 +262,7 @@ src/rag_compliance/
   static/         index.html — the browsable demo, no build step, no CDN
 eval/             golden_set · metrics · run_eval · plot_results · baseline.json
 tests/            104 tests, runnable with or without pytest
-docs/             architecture · evaluation · deployment · demo-assets · german-market-gap · learning-notes
+docs/             architecture · evaluation · deployment · demo-assets · architecture-notes
 ```
 
 MIT licensed. Corpus excerpts from GDPR (2016/679) and the AI Act (2024/1689).
