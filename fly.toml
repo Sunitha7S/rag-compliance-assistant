@@ -54,7 +54,7 @@ primary_region = "fra"                          # Frankfurt: German audience, EU
   auto_stop_machines = "suspend"
   auto_start_machines = true
   # Zero idle machines: a demo nobody is using should cost nothing. Wake is
-  # ~1s from suspend, which is acceptable for a portfolio link.
+  # ~1s from suspend, which is acceptable for a demo link.
   min_machines_running = 0
 
   [[http_service.checks]]

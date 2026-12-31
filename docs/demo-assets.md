@@ -33,7 +33,7 @@ top of the README:
 Click the **"Off-topic"** example and capture the `abstained` badge with the
 empty citation list.
 
-Almost nothing in a junior portfolio demonstrates a system declining to answer.
+Few demos demonstrate a system declining to answer.
 It is the most distinctive thing this project does, so it gets its own image
 rather than a sentence:
 

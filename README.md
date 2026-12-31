@@ -6,7 +6,7 @@ Every answer cites the article it came from — or the system refuses to answer.
 [![Live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://rag-compliance-assistant-dnz2.onrender.com)
 [![CI](https://github.com/Sunitha7S/rag-compliance-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/Sunitha7S/rag-compliance-assistant/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
-![Tests](https://img.shields.io/badge/tests-102%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-104%20passing-brightgreen)
 ![Ruff](https://img.shields.io/badge/lint-ruff%20clean-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -24,7 +24,7 @@ Ask a question in the browser — no setup, no API key.
 - **Retrieval is measured, not asserted** — 20-question bilingual golden set, ablation across BM25 / dense / hybrid, paired bootstrap, and a regression gate that fails CI on drift.
 - **It refuses rather than guesses** — an answer with no valid citation is marked `abstained` by construction; abstention is scored on questions the corpus cannot answer.
 - **It ships** — multi-stage non-root image, health/readiness split, rate limiting, security headers, deployed and reachable at the link above.
-- **102 tests**, and the retrieval core passes with nothing installed but the standard library — CI proves it by uninstalling everything.
+- **104 tests**, and the retrieval core passes with nothing installed but the standard library — CI proves it by uninstalling everything.
 
 And when the corpus cannot support an answer:
 
@@ -150,7 +150,7 @@ graph LR
 Four detailed diagrams — components, request flow, retrieval, evaluation gate —
 in [`docs/architecture.md`](docs/architecture.md).
 
-### Decisions worth defending in an interview
+### Design decisions
 
 **Vectors are a derived index, never a source of truth.** Chunks live in SQLite;
 BM25 and the vector store are rebuilt from it at startup. That is what makes
@@ -261,8 +261,8 @@ src/rag_compliance/
   serve.py        ASGI entry point       config.py    settings + validation
   static/         index.html — the browsable demo, no build step, no CDN
 eval/             golden_set · metrics · run_eval · plot_results · baseline.json
-tests/            102 tests, runnable with or without pytest
-docs/             architecture · evaluation · deployment · demo-assets
+tests/            104 tests, runnable with or without pytest
+docs/             architecture · evaluation · deployment · demo-assets · architecture-notes
 ```
 
 MIT licensed. Corpus excerpts from GDPR (2016/679) and the AI Act (2024/1689).
